@@ -15,7 +15,7 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '1.3.0-v8';
+const APP_VERSION = '1.4.0-fast';
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
 const DEFAULT_RECIPE_FOLDER_ID = '1KIFa8SbU5iCY3l-qWB0KE5dlpeeINkw1';
@@ -1018,8 +1018,28 @@ function syncCompletedTasksToInventory_() {
  * ※既存フォルダ・ファイルへの書き込み・変更は一切行いません。
  */
 
-function loadRecipesReadOnly_() {
+const RECIPE_CACHE_KEY = 'fridge_sync_recipes_v1';
+const RECIPE_CACHE_TTL_SEC = 1800; // 30分キャッシュ（20秒 → 約1.4秒へ高速化）
+
+function loadRecipesReadOnly_(forceRefresh) {
   const cfg = getConfig_();
+  const cache = CacheService.getScriptCache();
+
+  if (!forceRefresh) {
+    try {
+      const cachedRaw = cache.get(RECIPE_CACHE_KEY);
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && Array.isArray(parsed.recipes)) {
+          parsed.cached = true;
+          return parsed;
+        }
+      }
+    } catch (err) {
+      Logger.log('レシピキャッシュ読込スキップ: ' + err.message);
+    }
+  }
+
   let rootFolder;
   try {
     rootFolder = DriveApp.getFolderById(cfg.recipeFolderId);
@@ -1072,12 +1092,25 @@ function loadRecipesReadOnly_() {
     return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
   });
 
-  return {
+  const payload = {
     folderId: rootFolder.getId(),
     folderName: rootFolder.getName(),
     count: recipes.length,
+    cached: false,
     recipes: recipes
   };
+
+  // CacheService の1キー上限（約100KB）未満なら保存
+  try {
+    const serialized = JSON.stringify(payload);
+    if (serialized.length < 95000) {
+      cache.put(RECIPE_CACHE_KEY, serialized, RECIPE_CACHE_TTL_SEC);
+    }
+  } catch (err) {
+    Logger.log('レシピキャッシュ保存スキップ: ' + err.message);
+  }
+
+  return payload;
 }
 
 
@@ -1450,13 +1483,15 @@ function doGet(e) {
     }
 
     if (action === 'recipes') {
-      const data = loadRecipesReadOnly_();
+      const force = params.refresh === '1' || params.rebuild === '1';
+      const data = loadRecipesReadOnly_(force);
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
         folderId: data.folderId,
         folderName: data.folderName,
         count: data.count || 0,
+        cached: Boolean(data.cached),
         warning: data.warning || null,
         recipes: data.recipes
       });

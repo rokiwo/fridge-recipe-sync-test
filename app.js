@@ -302,17 +302,17 @@
     return data;
   }
 
-  async function syncAllFromServer({ silent = false } = {}) {
+  const RECIPE_LOCAL_TTL_MS = 30 * 60 * 1000; // 30分以内は端末キャッシュのレシピを即利用
+
+  async function syncAllFromServer({ silent = false, forceRecipes = false } = {}) {
     if (!isLiveMode()) {
       updateModeBadge();
       return;
     }
     setSyncState('syncing', silent ? '' : '同期中…');
     try {
-      const [boot, recipeResp] = await Promise.all([
-        apiGet('bootstrap', { syncTasks: '1', includeCompleted: '1' }),
-        apiGet('recipes')
-      ]);
+      // 1. まず軽い bootstrap（在庫＋ToDo）だけ取得して即反映・クルクル解除！
+      const boot = await apiGet('bootstrap', { syncTasks: '1', includeCompleted: '1' });
 
       const serverInventory = boot.inventory || state.inventory;
       // 未送信バッチ変更がある食材はローカル状態を優先して消失を防ぐ
@@ -332,7 +332,6 @@
       }
       state.tasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
       state.taskListTitle = (boot.tasks && boot.tasks.taskListTitle) || '買い物リスト';
-      state.recipes = Array.isArray(recipeResp.recipes) ? recipeResp.recipes : [];
       state.lastSyncedAt = new Date().toISOString();
       saveCache();
       renderAll();
@@ -342,6 +341,29 @@
         showToast(`買い物完了から ${syncedCount}件 を冷蔵庫「あり」に反映しました`);
       }
       setSyncState('idle', '');
+
+      // 2. 重い「レシピ集」は初回・手動強制・30分経過時のみ裏側で静かに更新
+      const lastRecipeMs = state.lastRecipesSyncedAt ? Date.parse(state.lastRecipesSyncedAt) : 0;
+      const needRecipes = forceRecipes ||
+        !Array.isArray(state.recipes) ||
+        state.recipes.length <= 4 ||
+        !lastRecipeMs ||
+        (Date.now() - lastRecipeMs) > RECIPE_LOCAL_TTL_MS;
+
+      if (needRecipes) {
+        apiGet('recipes', forceRecipes ? { refresh: '1' } : {})
+          .then(recipeResp => {
+            if (Array.isArray(recipeResp.recipes) && recipeResp.recipes.length > 0) {
+              state.recipes = recipeResp.recipes;
+              state.lastRecipesSyncedAt = new Date().toISOString();
+              saveCache();
+              renderNavCounts();
+              if (currentTab === 'recipes') renderRecipesTab();
+              if (currentTab === 'catalog') renderCatalogTab();
+            }
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       setSyncState('error', '同期エラー: ' + err.message);
       if (!silent) showToast('同期に失敗しました: ' + err.message);

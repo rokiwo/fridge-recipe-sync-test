@@ -7,8 +7,28 @@
  * ※既存フォルダ・ファイルへの書き込み・変更は一切行いません。
  */
 
-function loadRecipesReadOnly_() {
+const RECIPE_CACHE_KEY = 'fridge_sync_recipes_v1';
+const RECIPE_CACHE_TTL_SEC = 1800; // 30分キャッシュ（20秒 → 約1.4秒へ高速化）
+
+function loadRecipesReadOnly_(forceRefresh) {
   const cfg = getConfig_();
+  const cache = CacheService.getScriptCache();
+
+  if (!forceRefresh) {
+    try {
+      const cachedRaw = cache.get(RECIPE_CACHE_KEY);
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && Array.isArray(parsed.recipes)) {
+          parsed.cached = true;
+          return parsed;
+        }
+      }
+    } catch (err) {
+      Logger.log('レシピキャッシュ読込スキップ: ' + err.message);
+    }
+  }
+
   let rootFolder;
   try {
     rootFolder = DriveApp.getFolderById(cfg.recipeFolderId);
@@ -61,10 +81,23 @@ function loadRecipesReadOnly_() {
     return String(b.savedAt || '').localeCompare(String(a.savedAt || ''));
   });
 
-  return {
+  const payload = {
     folderId: rootFolder.getId(),
     folderName: rootFolder.getName(),
     count: recipes.length,
+    cached: false,
     recipes: recipes
   };
+
+  // CacheService の1キー上限（約100KB）未満なら保存
+  try {
+    const serialized = JSON.stringify(payload);
+    if (serialized.length < 95000) {
+      cache.put(RECIPE_CACHE_KEY, serialized, RECIPE_CACHE_TTL_SEC);
+    }
+  } catch (err) {
+    Logger.log('レシピキャッシュ保存スキップ: ' + err.message);
+  }
+
+  return payload;
 }

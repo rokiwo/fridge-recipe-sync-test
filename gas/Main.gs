@@ -59,13 +59,15 @@ function doGet(e) {
     }
 
     if (action === 'recipes') {
-      const data = loadRecipesReadOnly_();
+      const force = params.refresh === '1' || params.rebuild === '1';
+      const data = loadRecipesReadOnly_(force);
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
         folderId: data.folderId,
         folderName: data.folderName,
         count: data.count || 0,
+        cached: Boolean(data.cached),
         warning: data.warning || null,
         recipes: data.recipes
       });
