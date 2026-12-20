@@ -6,7 +6,7 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '1.2.0-phase3-test';
+const APP_VERSION = '1.3.0-v8';
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
 const DEFAULT_RECIPE_FOLDER_ID = '1KIFa8SbU5iCY3l-qWB0KE5dlpeeINkw1';

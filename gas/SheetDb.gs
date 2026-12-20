@@ -430,21 +430,25 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
 
   const lock = LockService.getScriptLock();
   let hasLock = false;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (lock.tryLock(5000)) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (lock.tryLock(2500)) {
       hasLock = true;
       break;
     }
-    Utilities.sleep(400);
+    Utilities.sleep(300);
   }
   if (!hasLock) {
     throw new Error('別の更新処理が実行中です。数秒後にもう一度お試しください。');
   }
   try {
     const ss = getOrCreateSpreadsheet_();
-    ensureMasterAndInventoryInitialized_(ss);
-
-    const masterSheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    let masterSheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    let invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+    if (!masterSheet || !invSheet || masterSheet.getLastRow() === 0 || invSheet.getLastRow() === 0) {
+      ensureMasterAndInventoryInitialized_(ss);
+      masterSheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+      invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+    }
     const mLast = masterSheet.getLastRow();
     const masterItems = [];
     const byId = {};
@@ -472,7 +476,6 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
       }
     }
 
-    const invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
     const iLast = invSheet.getLastRow();
     const invRows = iLast >= 2 ? invSheet.getRange(2, 1, iLast - 1, 3).getValues() : [];
     const rowIdxById = {};
@@ -532,7 +535,6 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
 
     if (dirty && invRows.length > 0) {
       invSheet.getRange(2, 1, invRows.length, 3).setValues(invRows);
-      SpreadsheetApp.flush();
     }
 
     return { updated: updated, skipped: skipped };
