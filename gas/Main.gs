@@ -162,6 +162,16 @@ function handlePostAction_(body) {
     };
   }
 
+  // 5b. タスク削除（「買わない」操作用）
+  if (action === 'deleteTask') {
+    const delRes = deleteTask_(body.taskId || '');
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: delRes
+    };
+  }
+
   // 6. 完了済みToDoタスクを走査して在庫「あり」を同期（起動時・定期トリガー共用）
   if (action === 'syncCompletedTasks') {
     const syncRes = syncCompletedTasksToInventory_();

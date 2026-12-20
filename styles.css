@@ -821,6 +821,23 @@ html, body {
   display: none;
 }
 
+.toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.toast-action {
+  border: none;
+  background: transparent;
+  color: #d6d3d1;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .toast-undo {
   border: none;
   background: transparent;

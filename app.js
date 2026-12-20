@@ -167,6 +167,7 @@
   let catalogCategory = 'すべて';
   let toastTimer = null;
   let toastUndoHandler = null;
+  let toastAltHandler = null;
   let activeRecipeId = null;
 
   // ============================================================
@@ -346,21 +347,41 @@
     }
   }
 
-  function showToast(message, undoFn = null) {
+  function stripTaskActionSuffix(rawTitle) {
+    return String(rawTitle || '')
+      .trim()
+      .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて)$/i, '')
+      .trim();
+  }
+
+  function formatShoppingTaskTitle(rawTitle) {
+    const base = stripTaskActionSuffix(rawTitle);
+    return base ? (base + '買う') : String(rawTitle || '').trim();
+  }
+
+  function showToast(message, undoFn = null, altOption = null) {
     const el = document.getElementById('toast');
     const textEl = document.getElementById('toastText');
     const undoBtn = document.getElementById('toastUndoBtn');
+    const altBtn = document.getElementById('toastAltBtn');
 
     textEl.textContent = message;
     toastUndoHandler = undoFn;
+    toastAltHandler = altOption ? altOption.onClick : null;
+
     undoBtn.hidden = !undoFn;
+    if (altBtn) {
+      altBtn.hidden = !altOption;
+      if (altOption) altBtn.textContent = altOption.label || '買わない';
+    }
     el.hidden = false;
 
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       el.hidden = true;
       toastUndoHandler = null;
-    }, undoFn ? 4500 : 2800);
+      toastAltHandler = null;
+    }, (undoFn || altOption) ? 5500 : 2800);
   }
 
   function updateModeBadge() {
@@ -382,19 +403,20 @@
   }
 
   function addTaskLocally(title, ingredient) {
-    const norm = normalizeText(title);
+    const base = stripTaskActionSuffix(title);
+    const norm = normalizeText(base);
     const exists = state.tasks.some(t =>
       !t.completed && (
         (ingredient && t.ingredientId === ingredient.id) ||
-        normalizeText(t.title) === norm
+        normalizeText(stripTaskActionSuffix(t.title)) === norm
       )
     );
     if (exists) return { added: false, duplicate: true };
 
     const tempTask = {
       id: 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-      title: ingredient ? ingredient.name : title,
-      notes: '',
+      title: formatShoppingTaskTitle(ingredient ? ingredient.name : base),
+      notes: '[PAIRCAL_SHOPPING:1]',
       completed: false,
       ingredientId: ingredient ? ingredient.id : null,
       standardName: ingredient ? ingredient.name : null,
@@ -402,6 +424,21 @@
     };
     state.tasks.unshift(tempTask);
     return { added: true, duplicate: false, task: tempTask };
+  }
+
+  async function removeTaskOnly(taskId, labelName) {
+    if (!taskId) return;
+    state.tasks = state.tasks.filter(t => t.id !== taskId);
+    saveCache();
+    renderAll();
+    showToast(`「${labelName}」はなしのまま買い物から外しました`);
+
+    if (!isLiveMode() || taskId.startsWith('tmp-')) return;
+    try {
+      await apiPost('deleteTask', { taskId });
+    } catch (err) {
+      showToast('買い物リストからの削除に失敗: ' + err.message);
+    }
   }
 
   async function markOutOfStockWithAutoTask(ingredientId) {
@@ -420,9 +457,12 @@
 
     showToast(
       localTaskRes.added
-        ? `「${target.name}」をなし → 買い物リストに追加`
-        : `「${target.name}」をなしに変更（買い物リスト登録済み）`,
-      () => restoreStockAndRemoveTempTask(target.id, localTaskRes.task?.id)
+        ? `「${target.name}」なし →「${target.name}買う」を追加`
+        : `「${target.name}」をなしに変更（買い物登録済み）`,
+      () => restoreStockAndRemoveTempTask(target.id, localTaskRes.task?.id),
+      localTaskRes.added
+        ? { label: '買わない', onClick: () => removeTaskOnly(localTaskRes.task?.id, target.name) }
+        : null
     );
 
     // 2. 裏側でGAS同期
@@ -578,7 +618,7 @@
     }
   }
 
-  async function submitRecipeCooked(recipe, usedIds) {
+  async function submitRecipeCooked(recipe, usedIds, addToTask = true) {
     if (usedIds.length === 0) {
       closeRecipeSheet();
       showToast(`「${recipe.title}」お疲れさま！在庫変更なし`);
@@ -593,20 +633,24 @@
         item.inStock = false;
         item.status = 'なし';
         item.updatedAt = now;
-        addTaskLocally(item.name, item);
+        if (addToTask) addTaskLocally(item.name, item);
       }
     });
     saveCache();
     closeRecipeSheet();
     renderAll();
-    showToast(`${usedIds.length}品を「なし」＆買い物リストへ追加しました`);
+    showToast(
+      addToTask
+        ? `${usedIds.length}品を「なし」＆「〇〇買う」に追加しました`
+        : `${usedIds.length}品を「なし」にしました（買い物は追加なし）`
+    );
 
     if (!isLiveMode()) return;
     try {
       await apiPost('recipeDone', {
         usedIds,
         recipeTitle: recipe.title,
-        addToTask: true
+        addToTask
       });
       setTimeout(() => syncAllFromServer({ silent: true }), 1500);
     } catch (err) {
@@ -970,7 +1014,7 @@
       }
       wrap.innerHTML = `
         <div class="cooked-box">
-          <div style="font-size:0.84rem;font-weight:800;">使い切った食材にチェック（→「なし」＋買い物リスト追加）</div>
+          <div style="font-size:0.84rem;font-weight:800;">使い切った食材にチェック（→「なし」に更新）</div>
           <div class="cooked-check-list">
             ${inStockMatched.map(m => `
               <label class="cooked-check-item">
@@ -979,12 +1023,18 @@
               </label>
             `).join('')}
           </div>
+          <label class="cooked-check-item" style="margin:6px 0 10px;padding-top:8px;border-top:1px dashed #fdba74;font-size:0.82rem;color:#9a3412;">
+            <input type="checkbox" id="cookedAddToTaskChk" checked />
+            <span>🛒 買い物リスト（「〇〇買う」）にも追加する</span>
+          </label>
           <button type="button" class="btn-primary full" id="submitCookedBtn">チェックした食材を更新</button>
         </div>
       `;
       document.getElementById('submitCookedBtn').addEventListener('click', () => {
-        const usedIds = [...wrap.querySelectorAll('input[type="checkbox"]:checked')].map(el => el.value);
-        submitRecipeCooked(recipe, usedIds);
+        const usedIds = [...wrap.querySelectorAll('.cooked-check-list input[type="checkbox"]:checked')].map(el => el.value);
+        const addChk = document.getElementById('cookedAddToTaskChk');
+        const addToTask = addChk ? addChk.checked : true;
+        submitRecipeCooked(recipe, usedIds, addToTask);
       });
     });
 
@@ -1251,9 +1301,21 @@
     document.getElementById('toastUndoBtn').addEventListener('click', () => {
       const fn = toastUndoHandler;
       toastUndoHandler = null;
+      toastAltHandler = null;
       document.getElementById('toast').hidden = true;
       if (fn) fn();
     });
+
+    const toastAltBtn = document.getElementById('toastAltBtn');
+    if (toastAltBtn) {
+      toastAltBtn.addEventListener('click', () => {
+        const fn = toastAltHandler;
+        toastUndoHandler = null;
+        toastAltHandler = null;
+        document.getElementById('toast').hidden = true;
+        if (fn) fn();
+      });
+    }
   }
 
   // 初期化（一部失敗してもUI操作を止めない）

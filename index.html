@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -194,10 +194,13 @@
     </div>
   </div>
 
-  <!-- トースト通知（Undo対応） -->
+  <!-- トースト通知（Undo / 買わない対応） -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden>
     <span id="toastText"></span>
-    <button type="button" class="toast-undo" id="toastUndoBtn" hidden>元に戻す</button>
+    <div class="toast-actions">
+      <button type="button" class="toast-action secondary" id="toastAltBtn" hidden>買わない</button>
+      <button type="button" class="toast-undo" id="toastUndoBtn" hidden>元に戻す</button>
+    </div>
   </div>
 
   <input type="file" id="receiptFileInput" accept="image/*" capture="environment" hidden />
@@ -219,7 +222,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=6"></script>
+  <script src="./app.js?v=7"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

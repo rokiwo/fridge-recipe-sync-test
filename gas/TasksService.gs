@@ -37,6 +37,37 @@ function getOrCreateTaskList_() {
   return created;
 }
 
+const PAIRCAL_SHOPPING_TAG = '[PAIRCAL_SHOPPING:1]';
+const TASK_TITLE_SUFFIX = '買う';
+
+/**
+ * 照合用にタスクタイトル末尾の「買う」などを軽く除去する
+ */
+function stripTaskActionSuffix_(rawTitle) {
+  return String(rawTitle || '')
+    .trim()
+    .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて)$/i, '')
+    .trim();
+}
+
+/**
+ * ペアカレ同期用のタスクタイトル（「〇〇買う」）に整形する
+ */
+function formatShoppingTaskTitle_(rawTitle) {
+  const base = stripTaskActionSuffix_(rawTitle);
+  if (!base) return String(rawTitle || '').trim();
+  return base + TASK_TITLE_SUFFIX;
+}
+
+/**
+ * ペアカレ認識タグ（[PAIRCAL_SHOPPING:1]）をメモに付与する
+ */
+function buildShoppingTaskNotes_(rawNotes) {
+  const n = String(rawNotes || '').trim();
+  if (n.indexOf(PAIRCAL_SHOPPING_TAG) !== -1) return n;
+  return n ? (n + '\n' + PAIRCAL_SHOPPING_TAG) : PAIRCAL_SHOPPING_TAG;
+}
+
 /**
  * ToDoタスク一覧を取得し、定番食材マスタと照合した情報を付与して返す
  */
@@ -54,7 +85,8 @@ function listTasks_(includeCompleted, masterItems) {
   const items = rawItems
     .filter(function (t) { return t && t.title && !t.deleted; })
     .map(function (t) {
-      const matched = matchIngredientByText_(t.title, masters);
+      const cleanTitle = stripTaskActionSuffix_(t.title);
+      const matched = matchIngredientByText_(cleanTitle, masters) || matchIngredientByText_(t.title, masters);
       return {
         id: t.id,
         title: String(t.title || '').trim(),
@@ -77,23 +109,23 @@ function listTasks_(includeCompleted, masterItems) {
 }
 
 /**
- * 重複チェック付きでToDoリストへ買い物項目を追加
+ * 重複チェック付きでToDoリストへ買い物項目を追加（「〇〇買う」＋ペアカレ認識タグ付き）
  */
 function addTaskIfNotExists_(title, notes) {
-  const cleanTitle = String(title || '').trim();
-  if (!cleanTitle) {
+  const cleanInput = stripTaskActionSuffix_(title);
+  if (!cleanInput) {
     throw new Error('追加する商品名が空です。');
   }
 
   const masters = getMasterItems_();
-  const matchedInput = matchIngredientByText_(cleanTitle, masters);
+  const matchedInput = matchIngredientByText_(cleanInput, masters);
   const taskData = listTasks_(false, masters);
-  const normInput = normalizeText_(cleanTitle);
+  const normInput = normalizeText_(cleanInput);
 
   for (let i = 0; i < taskData.items.length; i++) {
     const existing = taskData.items[i];
     const sameId = matchedInput && existing.ingredientId && matchedInput.id === existing.ingredientId;
-    const sameTitle = normalizeText_(existing.title) === normInput;
+    const sameTitle = normalizeText_(stripTaskActionSuffix_(existing.title)) === normInput;
     if (sameId || sameTitle) {
       return {
         added: false,
@@ -104,10 +136,13 @@ function addTaskIfNotExists_(title, notes) {
     }
   }
 
+  const finalTitle = formatShoppingTaskTitle_(matchedInput ? matchedInput.name : cleanInput);
+  const finalNotes = buildShoppingTaskNotes_(notes);
+
   const inserted = Tasks.Tasks.insert(
     {
-      title: matchedInput ? matchedInput.name : cleanTitle,
-      notes: String(notes || '').trim()
+      title: finalTitle,
+      notes: finalNotes
     },
     taskData.taskListId
   );
@@ -127,6 +162,16 @@ function addTaskIfNotExists_(title, notes) {
       category: matchedInput ? matchedInput.category : null
     }
   };
+}
+
+/**
+ * タスクを削除する（「もう買わない」操作用）
+ */
+function deleteTask_(taskId) {
+  if (!taskId) throw new Error('taskId が必要です。');
+  const taskList = getOrCreateTaskList_();
+  Tasks.Tasks.remove(taskList.id, taskId);
+  return { deleted: true, taskId: taskId };
 }
 
 /**
@@ -165,7 +210,7 @@ function completeTaskAndSyncStock_(taskId, fallbackTitle) {
     completedAt = (patched && patched.completed) ? patched.completed : completedAt;
   }
 
-  const matched = matchIngredientByText_(title);
+  const matched = matchIngredientByText_(stripTaskActionSuffix_(title)) || matchIngredientByText_(title);
   let stockResult = null;
   if (matched) {
     stockResult = bulkSetStockStatus_(
