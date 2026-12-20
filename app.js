@@ -9,6 +9,9 @@
     CACHE: 'fridgeSync.cache.v1'
   };
 
+  const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
+  const DEFAULT_PASSCODE = 'fridge2026';
+
   const CATEGORY_ORDER = [
     '肉・魚',
     '野菜・きのこ',
@@ -169,9 +172,6 @@
   // ============================================================
   // 設定・キャッシュ読み書き
   // ============================================================
-  const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
-  const DEFAULT_PASSCODE = 'fridge2026';
-
   function loadSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS);
