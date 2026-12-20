@@ -350,6 +350,155 @@ html, body {
   color: var(--primary);
 }
 
+.fridge-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.btn-voice {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #a7f3d0;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: #065f46;
+  font-size: 0.9rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-voice.listening {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: var(--danger);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.batch-status {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--primary);
+  text-align: center;
+}
+
+.voice-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+}
+
+.voice-icon-btn.listening {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+/* アコーディオン */
+.fridge-accordion {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 10px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.fridge-accordion summary {
+  padding: 12px 14px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fridge-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.fridge-accordion .acc-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.fridge-accordion .acc-arrow {
+  transition: transform 0.18s ease;
+  display: inline-block;
+}
+
+.fridge-accordion[open] .acc-arrow {
+  transform: rotate(180deg);
+}
+
+.fridge-accordion .chip-grid {
+  padding: 0 12px 12px;
+}
+
+.restock-accordion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.restock-sub-acc {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.restock-sub-acc summary {
+  padding: 9px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.restock-sub-acc .restock-grid {
+  padding: 0 10px 10px;
+}
+
+.add-master-form {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.add-master-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.add-master-row {
+  display: flex;
+  gap: 6px;
+}
+
+.select-cat {
+  flex: 0 0 128px;
+  padding: 0 8px;
+  font-size: 0.84rem;
+}
+
 /* タブ2：冷蔵庫 */
 .fridge-category-card {
   background: var(--surface);

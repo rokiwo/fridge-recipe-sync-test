@@ -250,6 +250,21 @@ function handlePostAction_(body) {
     };
   }
 
+  // 11. アプリから新しい定番食材／調味料をマスタへ追加
+  if (action === 'addMasterItem') {
+    const res = addMasterItem_(
+      body.name || '',
+      body.category || '野菜・きのこ',
+      body.aliases || '',
+      body.inStock !== false
+    );
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: res
+    };
+  }
+
   throw new Error('未対応の POST action です: ' + action);
 }
 

@@ -18,8 +18,11 @@
     '乳製品・卵',
     '豆腐・加工品',
     '主食・乾物',
+    '調味料',
     '調味料・その他'
   ];
+
+  const SEASONING_CATEGORIES = new Set(['調味料', '調味料・その他']);
 
   // ============================================================
   // デモデータ（GAS URL 未設定時の動作確認用）
@@ -165,6 +168,12 @@
   let state = loadCache() || buildDemoState();
   let currentTab = 'recipes';
   let catalogCategory = 'すべて';
+  let fridgeKindFilter = 'all'; // 'all' | 'food' | 'seasoning'
+  const openFridgeCats = new Set(['肉・魚', '野菜・きのこ', '乳製品・卵', '豆腐・加工品', '主食・乾物']);
+  const openRestockCats = new Set();
+  const pendingStockUpdates = new Map(); // { ingredientId -> { ingredientId, status, updatedAt } }
+  let batchTimer = null;
+  let isFlushingBatch = false;
   let toastTimer = null;
   let toastUndoHandler = null;
   let toastAltHandler = null;
@@ -305,7 +314,22 @@
         apiGet('recipes')
       ]);
 
-      state.inventory = boot.inventory || state.inventory;
+      const serverInventory = boot.inventory || state.inventory;
+      // 未送信バッチ変更がある食材はローカル状態を優先して消失を防ぐ
+      if (pendingStockUpdates.size > 0) {
+        state.inventory = serverInventory.map(item => {
+          const pend = pendingStockUpdates.get(item.id);
+          if (!pend) return item;
+          return {
+            ...item,
+            status: pend.status,
+            inStock: pend.status === 'あり',
+            updatedAt: pend.updatedAt
+          };
+        });
+      } else {
+        state.inventory = serverInventory;
+      }
       state.tasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
       state.taskListTitle = (boot.tasks && boot.tasks.taskListTitle) || '買い物リスト';
       state.recipes = Array.isArray(recipeResp.recipes) ? recipeResp.recipes : [];
@@ -512,6 +536,67 @@
     }
   }
 
+  function updateBatchStatusUi() {
+    const el = document.getElementById('batchStatus');
+    if (!el) return;
+    const n = pendingStockUpdates.size;
+    if (isFlushingBatch) {
+      el.textContent = `⏳ まとめて保存中…（${n}件）`;
+      el.hidden = false;
+    } else if (n > 0) {
+      el.textContent = `📝 連続入力をまとめて送信待機中（${n}件）`;
+      el.hidden = false;
+    } else {
+      el.textContent = '';
+      el.hidden = true;
+    }
+  }
+
+  function queueStockUpdate(ingredientId, status) {
+    const now = new Date().toISOString();
+    pendingStockUpdates.set(ingredientId, { ingredientId, status, updatedAt: now });
+    updateBatchStatusUi();
+    if (!isLiveMode()) {
+      pendingStockUpdates.clear();
+      updateBatchStatusUi();
+      return;
+    }
+    clearTimeout(batchTimer);
+    batchTimer = setTimeout(flushPendingStockUpdates, 650);
+  }
+
+  async function flushPendingStockUpdates() {
+    if (isFlushingBatch || pendingStockUpdates.size === 0 || !isLiveMode()) return;
+    isFlushingBatch = true;
+    const entries = [...pendingStockUpdates.values()];
+    updateBatchStatusUi();
+    setSyncState('syncing', '');
+
+    try {
+      await apiPost('bulkSetStock', {
+        items: entries.map(e => ({ ingredientId: e.ingredientId, status: e.status }))
+      });
+      // 送信完了した同一バージョンだけをキューから削除（送信中の追加タップを残す）
+      entries.forEach(e => {
+        const cur = pendingStockUpdates.get(e.ingredientId);
+        if (cur && cur.updatedAt === e.updatedAt) {
+          pendingStockUpdates.delete(e.ingredientId);
+        }
+      });
+      setSyncState('idle', '');
+    } catch (err) {
+      setSyncState('error', '一括保存エラー: ' + err.message);
+      showToast('一部の保存に失敗しました（↻で再試行）: ' + err.message);
+    } finally {
+      isFlushingBatch = false;
+      updateBatchStatusUi();
+      if (pendingStockUpdates.size > 0) {
+        clearTimeout(batchTimer);
+        batchTimer = setTimeout(flushPendingStockUpdates, 800);
+      }
+    }
+  }
+
   async function toggleStockFromRestock(ingredientId) {
     const target = state.inventory.find(i => i.id === ingredientId);
     if (!target) return;
@@ -521,12 +606,169 @@
     target.updatedAt = new Date().toISOString();
     saveCache();
     renderAll();
+    // 連続タップ時は 0.65秒後に1回の bulkSetStock にまとめて送信（消失・タイムアウト防止）
+    queueStockUpdate(ingredientId, target.status);
+  }
+
+  function isSeasoningItem(item) {
+    return SEASONING_CATEGORIES.has(item.category);
+  }
+
+  function matchesFridgeKindFilter(item) {
+    if (fridgeKindFilter === 'food') return !isSeasoningItem(item);
+    if (fridgeKindFilter === 'seasoning') return isSeasoningItem(item);
+    return true;
+  }
+
+  function splitVoiceItems(transcript) {
+    return String(transcript || '')
+      .replace(/[。．！!？?]/g, '')
+      .split(/[、,・\/\s\u3000]+|と(?=(?!う|く|ま|も|り))/g)
+      .map(s => stripTaskActionSuffix(s).trim())
+      .filter(Boolean);
+  }
+
+  function startVoiceInput(buttonEl, onRecognized) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('このブラウザは音声入力に未対応です（Android Chrome推奨）');
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'ja-JP';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+
+    buttonEl.classList.add('listening');
+    const origText = buttonEl.textContent;
+    if (buttonEl.id === 'fridgeVoiceBtn') {
+      buttonEl.textContent = '🎤 聴き取り中…（例：豚こまと卵としょうゆ）';
+    }
+
+    const cleanup = () => {
+      buttonEl.classList.remove('listening');
+      if (buttonEl.id === 'fridgeVoiceBtn') buttonEl.textContent = origText;
+    };
+
+    rec.onresult = (e) => {
+      const transcript = (e.results && e.results[0] && e.results[0][0] && e.results[0][0].transcript) || '';
+      cleanup();
+      if (!transcript) {
+        showToast('音声を認識できませんでした');
+        return;
+      }
+      onRecognized(transcript);
+    };
+    rec.onerror = (e) => {
+      cleanup();
+      showToast('音声入力エラー: ' + (e.error || 'マイク権限を確認してください'));
+    };
+    rec.onend = cleanup;
+
+    try {
+      rec.start();
+    } catch (err) {
+      cleanup();
+      showToast('音声入力を開始できませんでした');
+    }
+  }
+
+  function handleFridgeVoiceResult(transcript) {
+    const parts = splitVoiceItems(transcript);
+    const matchedIds = [];
+    const matchedNames = [];
+    const unmatched = [];
+
+    parts.forEach(p => {
+      const m = matchIngredient(p);
+      if (m) {
+        if (!matchedIds.includes(m.id)) {
+          matchedIds.push(m.id);
+          matchedNames.push(m.name);
+        }
+      } else {
+        unmatched.push(p);
+      }
+    });
+
+    if (matchedIds.length === 0) {
+      showToast(`「${transcript}」はマスタに一致しませんでした（下の新規登録から追加できます）`);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    matchedIds.forEach(id => {
+      const item = state.inventory.find(i => i.id === id);
+      if (item) {
+        item.inStock = true;
+        item.status = 'あり';
+        item.updatedAt = now;
+        openFridgeCats.add(item.category);
+        queueStockUpdate(item.id, 'あり');
+      }
+    });
+    saveCache();
+    renderAll();
+    const extra = unmatched.length > 0 ? `（未登録: ${unmatched.join('・')}）` : '';
+    showToast(`音声で「${matchedNames.join('・')}」を「あり」に登録${extra}`);
+  }
+
+  async function handleAddMasterItem(name, category) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return;
+
+    const existing = state.inventory.find(i => normalizeText(i.name) === normalizeText(cleanName));
+    if (existing) {
+      if (!existing.inStock) {
+        existing.inStock = true;
+        existing.status = 'あり';
+        existing.updatedAt = new Date().toISOString();
+        openFridgeCats.add(existing.category);
+        saveCache();
+        renderAll();
+        queueStockUpdate(existing.id, 'あり');
+      }
+      showToast(`「${existing.name}」は登録済みのため「あり」にしました`);
+      return;
+    }
+
+    const tempId = 'TMP_' + Date.now();
+    const now = new Date().toISOString();
+    const newItem = {
+      id: tempId,
+      name: cleanName,
+      category,
+      aliases: [],
+      isPerishable: !SEASONING_CATEGORIES.has(category) && category !== '主食・乾物',
+      status: 'あり',
+      inStock: true,
+      updatedAt: now
+    };
+    state.inventory.push(newItem);
+    openFridgeCats.add(category);
+    openRestockCats.add(category);
+    saveCache();
+    renderAll();
+    showToast(`「${cleanName}」を定番マスタに追加して「あり」にしました`);
 
     if (!isLiveMode()) return;
     try {
-      await apiPost('setStock', { ingredientId, status: target.status, addToTask: false });
+      const resp = await apiPost('addMasterItem', { name: cleanName, category, inStock: true });
+      if (resp.result && resp.result.item) {
+        const idx = state.inventory.findIndex(i => i.id === tempId);
+        if (idx !== -1) {
+          state.inventory[idx] = {
+            ...newItem,
+            ...resp.result.item,
+            inStock: true,
+            status: 'あり'
+          };
+          saveCache();
+          renderAll();
+        }
+      }
     } catch (err) {
-      showToast('更新失敗: ' + err.message);
+      showToast('マスタ保存に失敗（GASを最新版に更新してください）: ' + err.message);
     }
   }
 
@@ -859,9 +1101,14 @@
     const container = document.getElementById('fridgeChipsContainer');
     container.innerHTML = '';
 
-    const inStockItems = state.inventory.filter(i => i.inStock);
+    document.querySelectorAll('#fridgeTypeFilter .cat-filter-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.kind === fridgeKindFilter);
+    });
+
+    const inStockItems = state.inventory.filter(i => i.inStock && matchesFridgeKindFilter(i));
     if (inStockItems.length === 0) {
-      container.innerHTML = `<div class="empty-state">「あり」の定番食材がありません。<br>下の「定番食材を『あり』に戻す」または買い物完了で自動追加されます。</div>`;
+      const kindLabel = fridgeKindFilter === 'food' ? '食材' : fridgeKindFilter === 'seasoning' ? '調味料' : '定番食材・調味料';
+      container.innerHTML = `<div class="empty-state">「あり」の${kindLabel}がありません。<br>上の「🎤 音声で一括登録」または下の「定番食材・調味料を『あり』に戻す」から追加できます。</div>`;
     } else {
       const grouped = new Map();
       inStockItems.forEach(item => {
@@ -874,9 +1121,17 @@
 
       cats.forEach(cat => {
         const items = grouped.get(cat);
-        const card = document.createElement('div');
-        card.className = 'fridge-category-card';
-        card.innerHTML = `<h3 class="fridge-category-title"><span>${escapeHtml(cat)}</span><span>${items.length}</span></h3>`;
+        const acc = document.createElement('details');
+        acc.className = 'fridge-accordion';
+        acc.open = openFridgeCats.has(cat);
+        acc.addEventListener('toggle', () => {
+          if (acc.open) openFridgeCats.add(cat);
+          else openFridgeCats.delete(cat);
+        });
+
+        const summary = document.createElement('summary');
+        summary.innerHTML = `<span>${escapeHtml(cat)}</span><span class="acc-meta"><span>${items.length}品</span><span class="acc-arrow">▾</span></span>`;
+        acc.appendChild(summary);
 
         const grid = document.createElement('div');
         grid.className = 'chip-grid';
@@ -888,8 +1143,8 @@
           chip.addEventListener('click', () => markOutOfStockWithAutoTask(item.id));
           grid.appendChild(chip);
         });
-        card.appendChild(grid);
-        container.appendChild(card);
+        acc.appendChild(grid);
+        container.appendChild(acc);
       });
     }
 
@@ -898,12 +1153,49 @@
 
   function renderRestockGrid() {
     const q = normalizeText(document.getElementById('restockSearch').value);
-    const grid = document.getElementById('restockGrid');
-    grid.innerHTML = '';
+    const container = document.getElementById('restockGrid');
+    container.innerHTML = '';
 
-    state.inventory
-      .filter(i => !q || normalizeText(i.name).includes(q) || (i.aliases || []).some(a => normalizeText(a).includes(q)))
-      .forEach(item => {
+    const filtered = state.inventory.filter(i => {
+      if (!matchesFridgeKindFilter(i)) return false;
+      if (!q) return true;
+      return normalizeText(i.name).includes(q) || (i.aliases || []).some(a => normalizeText(a).includes(q));
+    });
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="empty-state" style="padding:14px;">該当なし。下の新規登録フォームから追加できます。</div>`;
+      return;
+    }
+
+    const grouped = new Map();
+    filtered.forEach(item => {
+      if (!grouped.has(item.category)) grouped.set(item.category, []);
+      grouped.get(item.category).push(item);
+    });
+
+    const cats = CATEGORY_ORDER.filter(c => grouped.has(c))
+      .concat([...grouped.keys()].filter(c => !CATEGORY_ORDER.includes(c)));
+
+    cats.forEach(cat => {
+      const items = grouped.get(cat);
+      const inCount = items.filter(i => i.inStock).length;
+      const acc = document.createElement('details');
+      acc.className = 'restock-sub-acc';
+      acc.open = Boolean(q) || openRestockCats.has(cat);
+      acc.addEventListener('toggle', () => {
+        if (!q) {
+          if (acc.open) openRestockCats.add(cat);
+          else openRestockCats.delete(cat);
+        }
+      });
+
+      const summary = document.createElement('summary');
+      summary.innerHTML = `<span>${escapeHtml(cat)}</span><span style="color:#78716c;">あり ${inCount}/${items.length}</span>`;
+      acc.appendChild(summary);
+
+      const grid = document.createElement('div');
+      grid.className = 'restock-grid';
+      items.forEach(item => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'restock-chip' + (item.inStock ? ' in-stock' : '');
@@ -911,6 +1203,9 @@
         btn.addEventListener('click', () => toggleStockFromRestock(item.id));
         grid.appendChild(btn);
       });
+      acc.appendChild(grid);
+      container.appendChild(acc);
+    });
   }
 
   function renderShoppingTab() {
@@ -1284,6 +1579,42 @@
     });
 
     document.getElementById('restockSearch').addEventListener('input', renderRestockGrid);
+
+    document.querySelectorAll('#fridgeTypeFilter .cat-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        fridgeKindFilter = btn.dataset.kind || 'all';
+        renderFridgeTab();
+      });
+    });
+
+    const fridgeVoiceBtn = document.getElementById('fridgeVoiceBtn');
+    if (fridgeVoiceBtn) {
+      fridgeVoiceBtn.addEventListener('click', () => startVoiceInput(fridgeVoiceBtn, handleFridgeVoiceResult));
+    }
+
+    const shoppingVoiceBtn = document.getElementById('shoppingVoiceBtn');
+    if (shoppingVoiceBtn) {
+      shoppingVoiceBtn.addEventListener('click', () => {
+        startVoiceInput(shoppingVoiceBtn, (transcript) => {
+          const parts = splitVoiceItems(transcript);
+          if (parts.length === 0) return;
+          parts.forEach(p => quickAddMissingToShopping(p));
+        });
+      });
+    }
+
+    const addMasterForm = document.getElementById('addMasterForm');
+    if (addMasterForm) {
+      addMasterForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const nameInput = document.getElementById('newMasterName');
+        const catSelect = document.getElementById('newMasterCategory');
+        const name = nameInput.value.trim();
+        if (!name) return;
+        nameInput.value = '';
+        handleAddMasterItem(name, catSelect.value);
+      });
+    }
     const catalogSearch = document.getElementById('catalogSearchInput');
     if (catalogSearch) catalogSearch.addEventListener('input', renderCatalogTab);
     const openCatalogBtn = document.getElementById('openCatalogBtn');

@@ -68,7 +68,32 @@ const DEFAULT_MASTER_ITEMS = [
   ['ING060', '厚揚げ', '豆腐・加工品', 'あつあげ,生揚げ'],
   ['ING061', 'カニカマ', '豆腐・加工品', 'かにかま,カニ風味かまぼこ'],
   ['ING062', '海苔', '主食・乾物', 'のり,焼きのり,韓国のり'],
-  ['ING063', '塩昆布', '主食・乾物', 'しおこんぶ']
+  ['ING063', '塩昆布', '主食・乾物', 'しおこんぶ'],
+  ['ING064', 'しょうゆ', '調味料', '醤油,濃口醤油,薄口醤油'],
+  ['ING065', 'みりん', '調味料', '本みりん,みりん風調味料'],
+  ['ING066', '料理酒', '調味料', '酒,調理酒,清酒'],
+  ['ING067', '砂糖', '調味料', '上白糖,きび砂糖,グラニュー糖,甘味料'],
+  ['ING068', '塩', '調味料', '食塩,あら塩,岩塩'],
+  ['ING069', 'こしょう', '調味料', '胡椒,黒こしょう,粗びき黒こしょう,ブラックペッパー'],
+  ['ING070', '塩こしょう', '調味料', '塩胡椒,塩コショウ,味塩こしょう'],
+  ['ING071', 'ごま油', '調味料', 'ゴマ油,胡麻油'],
+  ['ING072', 'サラダ油', '調味料', '油,キャノーラ油,こめ油,オリーブオイル'],
+  ['ING073', '片栗粉', '調味料', 'かたくり粉,水溶き片栗粉'],
+  ['ING074', '薄力粉', '調味料', '小麦粉,米粉,コーンスターチ'],
+  ['ING075', 'パン粉', '調味料', 'ぱん粉'],
+  ['ING076', 'マヨネーズ', '調味料', 'マヨ'],
+  ['ING077', '酢', '調味料', 'お酢,米酢,穀物酢'],
+  ['ING078', 'ポン酢', '調味料', 'ぽん酢,味ぽん'],
+  ['ING079', 'めんつゆ', '調味料', '麺つゆ,白だし'],
+  ['ING080', '鶏ガラスープの素', '調味料', '鶏がらスープの素,中華だし,ウェイパー'],
+  ['ING081', '和風だしの素', '調味料', '顆粒だし,顆粒和風だし,本だし,ほんだし'],
+  ['ING082', 'コンソメ', '調味料', '顆粒コンソメ,コンソメキューブ'],
+  ['ING083', '味噌', '調味料', 'みそ,合わせ味噌,赤味噌'],
+  ['ING084', 'ソース', '調味料', '中濃ソース,ウスターソース,お好みソース'],
+  ['ING085', 'ケチャップ', '調味料', 'トマトケチャップ'],
+  ['ING086', 'コチュジャン', '調味料', '豆板醤'],
+  ['ING087', '白ごま', '調味料', '白いりごま,すりごま,ごま'],
+  ['ING088', 'かつお節', '調味料', '鰹節,青のり,わさび,七味唐辛子']
 ];
 
 /**
@@ -179,6 +204,77 @@ function updateMasterWithRecipeIngredients() {
 
   Logger.log('食材マスタ更新完了: 追加=' + added + '件 / キーワード更新=' + updated + '件 / 合計=' + DEFAULT_MASTER_ITEMS.length + '件');
   return { added: added, updated: updated, total: DEFAULT_MASTER_ITEMS.length };
+}
+
+/**
+ * アプリから新しい定番食材／調味料をマスタへ追加し、初期状態で「あり」にする
+ */
+function addMasterItem_(rawName, rawCategory, rawAliases, initialInStock) {
+  const name = String(rawName || '').trim();
+  if (!name) throw new Error('追加する食材名を入力してください。');
+  const category = String(rawCategory || '野菜・きのこ').trim() || '野菜・きのこ';
+  const aliases = String(rawAliases || '').trim();
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) {
+    throw new Error('別の更新処理が実行中です。数秒後にもう一度お試しください。');
+  }
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    ensureMasterAndInventoryInitialized_(ss);
+    const masterSheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    const invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+
+    const mLast = masterSheet.getLastRow();
+    const existingRows = mLast >= 2 ? masterSheet.getRange(2, 1, mLast - 1, 4).getValues() : [];
+    const normNew = normalizeText_(name);
+
+    let maxNum = 0;
+    for (let i = 0; i < existingRows.length; i++) {
+      const id = String(existingRows[i][0] || '').trim();
+      const exName = String(existingRows[i][1] || '').trim();
+      const m = id.match(/^ING(\d+)$/i);
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+      if (normalizeText_(exName) === normNew) {
+        return {
+          added: false,
+          duplicate: true,
+          item: {
+            id: id,
+            name: exName,
+            category: String(existingRows[i][2] || category).trim(),
+            aliases: String(existingRows[i][3] || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+          }
+        };
+      }
+    }
+
+    const nextNum = maxNum + 1;
+    const newId = 'ING' + (nextNum < 100 ? ('00' + nextNum).slice(-3) : String(nextNum));
+    const status = initialInStock === false ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.IN_STOCK;
+    const now = nowIso_();
+
+    masterSheet.appendRow([newId, name, category, aliases]);
+    invSheet.appendRow([newId, status, now]);
+    SpreadsheetApp.flush();
+
+    return {
+      added: true,
+      duplicate: false,
+      item: {
+        id: newId,
+        name: name,
+        category: category,
+        aliases: aliases ? aliases.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [],
+        isPerishable: PERISHABLE_CATEGORIES.indexOf(category) !== -1,
+        status: status,
+        inStock: status === STOCK_STATUS.IN_STOCK,
+        updatedAt: now
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**

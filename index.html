@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -73,19 +73,48 @@
 
       <!-- タブ2：冷蔵庫 -->
       <section class="tab-panel" id="tab-fridge" aria-label="冷蔵庫">
+        <div class="fridge-top-bar">
+          <button type="button" class="btn-voice" id="fridgeVoiceBtn">
+            🎤 音声で「あり」を一括登録
+          </button>
+          <span class="batch-status" id="batchStatus" hidden></span>
+        </div>
+
+        <div class="category-filter-bar" id="fridgeTypeFilter" style="margin-bottom:10px;">
+          <button type="button" class="cat-filter-chip active" data-kind="all">すべて</button>
+          <button type="button" class="cat-filter-chip" data-kind="food">食材のみ</button>
+          <button type="button" class="cat-filter-chip" data-kind="seasoning">調味料のみ</button>
+        </div>
+
         <p class="helper-hint">
-          「あり」の定番食材だけを表示中。<strong>1タップで「なし」＆買い物リストへ自動追加</strong>します。
+          「あり」のものだけ表示中。<strong>1タップで「なし」＆「〇〇買う」追加</strong>（カテゴリ名タップで開閉）。
         </p>
 
         <div id="fridgeChipsContainer" class="fridge-categories"></div>
 
-        <!-- テスト・初期登録用：折りたたみドロワー -->
+        <!-- テスト・初期登録用：アコーディオン＋定番追加 -->
         <details class="restock-drawer" id="restockDrawer">
-          <summary>＋ 定番食材を「あり」に戻す（全50品目から追加）</summary>
+          <summary>＋ 定番食材・調味料を「あり」に戻す／新規登録</summary>
           <div class="restock-search-wrap">
-            <input type="search" id="restockSearch" class="text-input" placeholder="食材名で絞り込み（例：豚、卵）" />
+            <input type="search" id="restockSearch" class="text-input" placeholder="名前で絞り込み（例：豚、しょうゆ）" />
           </div>
-          <div id="restockGrid" class="restock-grid"></div>
+          <div id="restockGrid" class="restock-accordion-list"></div>
+
+          <form id="addMasterForm" class="add-master-form">
+            <div class="add-master-title">＋ マスタにない定番食材・調味料を追加</div>
+            <div class="add-master-row">
+              <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
+              <select id="newMasterCategory" class="text-input select-cat">
+                <option value="肉・魚">肉・魚</option>
+                <option value="野菜・きのこ" selected>野菜・きのこ</option>
+                <option value="乳製品・卵">乳製品・卵</option>
+                <option value="豆腐・加工品">豆腐・加工品</option>
+                <option value="主食・乾物">主食・乾物</option>
+                <option value="調味料">調味料</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
+          </form>
         </details>
       </section>
 
@@ -99,6 +128,7 @@
             placeholder="買うものを追加（例：卵、牛乳）"
             autocomplete="off"
           />
+          <button type="button" class="icon-btn voice-icon-btn" id="shoppingVoiceBtn" title="音声入力" aria-label="音声入力">🎤</button>
           <button type="submit" class="btn-primary">追加</button>
         </form>
 
@@ -222,7 +252,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
