@@ -1251,9 +1251,17 @@
     });
   }
 
-  // 初期化
-  bindEvents();
-  renderAll();
+  // 初期化（一部失敗してもUI操作を止めない）
+  try {
+    bindEvents();
+  } catch (err) {
+    setSyncState('error', '初期化エラー(bind): ' + err.message);
+  }
+  try {
+    renderAll();
+  } catch (err) {
+    setSyncState('error', '初期化エラー(render): ' + err.message);
+  }
   if (isLiveMode()) {
     syncAllFromServer({ silent: true });
   }

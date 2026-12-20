@@ -11,8 +11,8 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
-  <link rel="manifest" href="./manifest.json?v=4" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="manifest" href="./manifest.json?v=5" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -202,11 +202,28 @@
 
   <input type="file" id="receiptFileInput" accept="image/*" capture="environment" hidden />
 
-  <script src="./app.js?v=4"></script>
+  <script>
+    window.addEventListener('error', function (e) {
+      var bar = document.getElementById('syncBar');
+      if (bar) {
+        bar.textContent = 'JSエラー: ' + (e.message || '不明') + (e.lineno ? ' (L' + e.lineno + ')' : '');
+        bar.className = 'sync-bar error';
+      }
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      var bar = document.getElementById('syncBar');
+      if (bar) {
+        var msg = (e.reason && e.reason.message) ? e.reason.message : String(e.reason || '不明');
+        bar.textContent = '通信エラー: ' + msg;
+        bar.className = 'sync-bar error';
+      }
+    });
+  </script>
+  <script src="./app.js?v=5"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=4').then((reg) => {
+        navigator.serviceWorker.register('./sw.js?v=5', { updateViaCache: 'none' }).then((reg) => {
           reg.update().catch(() => {});
         }).catch(() => {});
       });
