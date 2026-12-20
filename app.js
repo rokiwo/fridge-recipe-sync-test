@@ -921,9 +921,11 @@
       }
     });
 
-    const missing = matched.filter(m => !m.inStock);
+    // 判定（「今すぐ作れる／あと1品」）はメイン食材のみで行い、調味料は不足カウントから除外する
+    const requiredFood = matched.filter(m => !isSeasoningItem(m));
+    const missing = requiredFood.filter(m => !m.inStock);
     let bucket = 'other';
-    if (matched.length > 0 && missing.length === 0) {
+    if (requiredFood.length > 0 && missing.length === 0) {
       bucket = 'ready';
     } else if (missing.length === 1) {
       bucket = 'almost';
