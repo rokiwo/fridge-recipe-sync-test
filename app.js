@@ -1686,5 +1686,32 @@
   }
   if (isLiveMode()) {
     syncAllFromServer({ silent: true });
+
+    // 自動同期1：アプリに戻ったとき（前回同期から30秒以上経過していれば即裏同期）
+    const maybeAutoSync = () => {
+      if (!isLiveMode() || document.hidden) return;
+      if (pendingStockUpdates.size > 0 || isFlushingBatch) return;
+      const lastMs = state.lastSyncedAt ? Date.parse(state.lastSyncedAt) : 0;
+      if (!lastMs || Date.now() - lastMs > 30 * 1000) {
+        syncAllFromServer({ silent: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) maybeAutoSync();
+    });
+    window.addEventListener('focus', maybeAutoSync);
+    window.addEventListener('online', () => {
+      if (isLiveMode() && pendingStockUpdates.size === 0) {
+        syncAllFromServer({ silent: true });
+      }
+    });
+
+    // 自動同期2：開いている間は2分ごとにサイレント同期
+    setInterval(() => {
+      if (!isLiveMode() || document.hidden) return;
+      if (pendingStockUpdates.size > 0 || isFlushingBatch) return;
+      syncAllFromServer({ silent: true });
+    }, 2 * 60 * 1000);
   }
 })();
