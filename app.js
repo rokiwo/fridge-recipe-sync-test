@@ -372,6 +372,10 @@
   // ============================================================
   // 楽観的UIアクション
   // ============================================================
+  function cloneObj(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
   function addTaskLocally(title, ingredient) {
     const norm = normalizeText(title);
     const exists = state.tasks.some(t =>
@@ -399,7 +403,7 @@
     const target = state.inventory.find(i => i.id === ingredientId);
     if (!target || !target.inStock) return;
 
-    const prevSnapshot = structuredClone({ inventory: state.inventory, tasks: state.tasks });
+    const prevSnapshot = cloneObj({ inventory: state.inventory, tasks: state.tasks });
 
     // 1. 即画面反映（楽観的UI更新）
     target.inStock = false;
@@ -483,7 +487,7 @@
 
   async function quickAddMissingToShopping(ingredientName) {
     const matched = matchIngredient(ingredientName);
-    const prevTasks = structuredClone(state.tasks);
+    const prevTasks = cloneObj(state.tasks);
     const res = addTaskLocally(ingredientName, matched);
     saveCache();
     renderAll();
@@ -516,7 +520,7 @@
     const task = state.tasks.find(t => t.id === taskId);
     if (!task) return;
 
-    const prevSnapshot = structuredClone({ inventory: state.inventory, tasks: state.tasks });
+    const prevSnapshot = cloneObj({ inventory: state.inventory, tasks: state.tasks });
     task.completed = true;
     task.completedAt = new Date().toISOString();
 
@@ -576,7 +580,7 @@
       return;
     }
 
-    const prevSnapshot = structuredClone({ inventory: state.inventory, tasks: state.tasks });
+    const prevSnapshot = cloneObj({ inventory: state.inventory, tasks: state.tasks });
     const now = new Date().toISOString();
     usedIds.forEach(id => {
       const item = state.inventory.find(i => i.id === id);

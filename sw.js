@@ -1,9 +1,9 @@
-const CACHE_NAME = 'fridge-recipe-sync-test-v2';
+const CACHE_NAME = 'fridge-recipe-sync-test-v3';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
+  './styles.css?v=3',
+  './app.js?v=3',
   './manifest.json',
   './icon-192.png',
   './icon-512.png',
