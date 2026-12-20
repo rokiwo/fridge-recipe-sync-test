@@ -161,6 +161,7 @@
   let settings = loadSettings();
   let state = loadCache() || buildDemoState();
   let currentTab = 'recipes';
+  let catalogCategory = 'すべて';
   let toastTimer = null;
   let toastUndoHandler = null;
   let activeRecipeId = null;
@@ -640,6 +641,7 @@
     updateModeBadge();
     renderNavCounts();
     renderRecipesTab();
+    renderCatalogTab();
     renderFridgeTab();
     renderShoppingTab();
   }
@@ -647,6 +649,13 @@
   function renderNavCounts() {
     const inStockCount = state.inventory.filter(i => i.inStock).length;
     const activeTaskCount = state.tasks.filter(t => !t.completed).length;
+    const catalogCount = state.recipes.length;
+
+    const cBadge = document.getElementById('navCatalogCount');
+    if (cBadge) {
+      cBadge.textContent = String(catalogCount);
+      cBadge.hidden = catalogCount === 0;
+    }
 
     const fBadge = document.getElementById('navFridgeCount');
     fBadge.textContent = String(inStockCount);
@@ -657,11 +666,54 @@
     sBadge.hidden = activeTaskCount === 0;
   }
 
+  function createRecipeCardElement(entry, activeTaskNorms) {
+    const { recipe, missing, bucket } = entry;
+    const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
+    const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}品`;
+    const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
+
+    const card = document.createElement('article');
+    card.className = 'recipe-card';
+    card.addEventListener('click', () => openRecipeSheet(recipe));
+    card.innerHTML = `
+      <div class="recipe-card-top">
+        <h4 class="recipe-card-title">${escapeHtml(recipe.emoji || '🍳')} ${escapeHtml(recipe.title)}</h4>
+        <span class="status-tag ${kind}">${tagText}</span>
+      </div>
+      <div class="recipe-meta">${escapeHtml(metaParts.join(' ・ '))}</div>
+    `;
+
+    if (missing.length > 0) {
+      const badgesWrap = document.createElement('div');
+      badgesWrap.className = 'missing-badges';
+      missing.forEach(m => {
+        const isAdded = activeTaskNorms.has(m.id) || activeTaskNorms.has(normalizeText(m.name));
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'missing-badge' + (isAdded ? ' added' : '');
+        btn.textContent = isAdded ? `✓ ${m.name}` : `＋ ${m.name}`;
+        btn.title = '1タップで買い物リストに追加';
+        btn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          quickAddMissingToShopping(m.name);
+        });
+        badgesWrap.appendChild(btn);
+      });
+      card.appendChild(badgesWrap);
+    }
+    return card;
+  }
+
+  function getActiveTaskNorms() {
+    return new Set(
+      state.tasks.filter(t => !t.completed).map(t => t.ingredientId || normalizeText(t.title))
+    );
+  }
+
   function renderRecipesTab() {
     const evaluated = state.recipes.map(evaluateRecipe);
     const ready = evaluated.filter(e => e.bucket === 'ready');
     const almost = evaluated.filter(e => e.bucket === 'almost');
-    const others = evaluated.filter(e => e.bucket === 'other');
 
     const summaryEl = document.getElementById('recipeSummary');
     summaryEl.innerHTML = `
@@ -678,60 +730,73 @@
       return;
     }
 
-    const activeTaskNorms = new Set(
-      state.tasks.filter(t => !t.completed).map(t => t.ingredientId || normalizeText(t.title))
-    );
-
-    const renderGroup = (title, list, kind) => {
+    const activeTaskNorms = getActiveTaskNorms();
+    const renderGroup = (title, list) => {
       if (list.length === 0) return;
       const heading = document.createElement('h3');
       heading.className = 'recipe-section-title';
       heading.textContent = `${title}（${list.length}）`;
       container.appendChild(heading);
-
-      list.forEach(entry => {
-        const { recipe, missing, bucket } = entry;
-        const card = document.createElement('article');
-        card.className = 'recipe-card';
-        card.addEventListener('click', () => openRecipeSheet(recipe));
-
-        const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}品`;
-        const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
-
-        card.innerHTML = `
-          <div class="recipe-card-top">
-            <h4 class="recipe-card-title">${escapeHtml(recipe.emoji || '🍳')} ${escapeHtml(recipe.title)}</h4>
-            <span class="status-tag ${kind}">${tagText}</span>
-          </div>
-          <div class="recipe-meta">${escapeHtml(metaParts.join(' ・ '))}</div>
-        `;
-
-        if (missing.length > 0) {
-          const badgesWrap = document.createElement('div');
-          badgesWrap.className = 'missing-badges';
-          missing.forEach(m => {
-            const isAdded = activeTaskNorms.has(m.id) || activeTaskNorms.has(normalizeText(m.name));
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'missing-badge' + (isAdded ? ' added' : '');
-            btn.textContent = isAdded ? `✓ ${m.name}` : `＋ ${m.name}`;
-            btn.title = '1タップで買い物リストに追加';
-            btn.addEventListener('click', ev => {
-              ev.stopPropagation();
-              quickAddMissingToShopping(m.name);
-            });
-            badgesWrap.appendChild(btn);
-          });
-          card.appendChild(badgesWrap);
-        }
-
-        container.appendChild(card);
-      });
+      list.forEach(entry => container.appendChild(createRecipeCardElement(entry, activeTaskNorms)));
     };
 
-    renderGroup('✅ 今すぐ作れるレシピ', ready, 'ready');
-    renderGroup('🛒 あと1品で買えるレシピ', almost, 'almost');
-    renderGroup('📖 その他のレシピ', others, 'other');
+    renderGroup('✅ 今すぐ作れるレシピ', ready);
+    renderGroup('🛒 あと1品で買えるレシピ', almost);
+
+    if (ready.length === 0 && almost.length === 0) {
+      container.innerHTML = `<div class="empty-state">今すぐ作れる・あと1品のレシピはまだありません。<br>下の「レシピ一覧をすべて見る」から全レシピを確認できます。</div>`;
+    }
+  }
+
+  function renderCatalogTab() {
+    const catBar = document.getElementById('catalogCategoryBar');
+    const container = document.getElementById('catalogListContainer');
+    const metaEl = document.getElementById('catalogMeta');
+    if (!catBar || !container || !metaEl) return;
+
+    const categories = ['すべて', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
+    const extras = [...new Set(state.recipes.map(r => r.category).filter(c => c && !categories.includes(c)))];
+    const allCats = categories.concat(extras);
+    if (!allCats.includes(catalogCategory)) catalogCategory = 'すべて';
+
+    catBar.innerHTML = '';
+    allCats.forEach(cat => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cat-filter-chip' + (cat === catalogCategory ? ' active' : '');
+      btn.textContent = cat;
+      btn.addEventListener('click', () => {
+        catalogCategory = cat;
+        renderCatalogTab();
+      });
+      catBar.appendChild(btn);
+    });
+
+    const q = normalizeText((document.getElementById('catalogSearchInput') || {}).value || '');
+    const filtered = state.recipes.filter(r => {
+      if (catalogCategory !== 'すべて' && r.category !== catalogCategory) return false;
+      if (!q) return true;
+      const inTitle = normalizeText(r.title).includes(q);
+      const inTags = (r.tags || []).some(t => normalizeText(t).includes(q));
+      const inIng = (r.ingredients || []).some(ing => {
+        const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
+        return normalizeText(name).includes(q);
+      });
+      return inTitle || inTags || inIng;
+    });
+
+    metaEl.textContent = `表示中: ${filtered.length} / ${state.recipes.length}件（カテゴリ: ${catalogCategory}）`;
+    container.innerHTML = '';
+
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="empty-state">条件に一致するレシピはありません。</div>`;
+      return;
+    }
+
+    const activeTaskNorms = getActiveTaskNorms();
+    filtered
+      .map(evaluateRecipe)
+      .forEach(entry => container.appendChild(createRecipeCardElement(entry, activeTaskNorms)));
   }
 
   function renderFridgeTab() {
@@ -1082,8 +1147,8 @@
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
-    const titles = { recipes: 'レシピ', fridge: '冷蔵庫', shopping: '買い物' };
-    document.getElementById('headerTitle').textContent = titles[tabName] || 'レシピ';
+    const titles = { recipes: '作れるレシピ', catalog: 'レシピ一覧', fridge: '冷蔵庫', shopping: '買い物' };
+    document.getElementById('headerTitle').textContent = titles[tabName] || '作れるレシピ';
     document.getElementById('receiptBtn').hidden = tabName !== 'fridge';
   }
 
@@ -1157,6 +1222,10 @@
     });
 
     document.getElementById('restockSearch').addEventListener('input', renderRestockGrid);
+    const catalogSearch = document.getElementById('catalogSearchInput');
+    if (catalogSearch) catalogSearch.addEventListener('input', renderCatalogTab);
+    const openCatalogBtn = document.getElementById('openCatalogBtn');
+    if (openCatalogBtn) openCatalogBtn.addEventListener('click', () => switchTab('catalog'));
 
     document.getElementById('quickAddForm').addEventListener('submit', e => {
       e.preventDefault();

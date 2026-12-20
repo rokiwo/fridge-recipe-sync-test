@@ -37,7 +37,7 @@
 
     <!-- メインコンテンツ -->
     <main class="main-content">
-      <!-- タブ1：レシピ -->
+      <!-- タブ1：レシピ（今すぐ作れる／あと1品） -->
       <section class="tab-panel active" id="tab-recipes" aria-label="レシピ">
         <div class="recipe-toolbar">
           <div class="summary-pills" id="recipeSummary"></div>
@@ -47,6 +47,25 @@
         </div>
 
         <div id="recipeListContainer" class="recipe-sections"></div>
+        <button type="button" class="btn-secondary full" id="openCatalogBtn" style="margin-top:8px;">
+          📚 レシピ一覧をすべて見る
+        </button>
+      </section>
+
+      <!-- タブ2：レシピ一覧（検索・カテゴリ絞り込み） -->
+      <section class="tab-panel" id="tab-catalog" aria-label="レシピ一覧">
+        <div class="catalog-controls">
+          <input
+            type="search"
+            id="catalogSearchInput"
+            class="text-input"
+            placeholder="レシピ名・材料名で検索（例：豚、スープ）"
+            autocomplete="off"
+          />
+          <div class="category-filter-bar" id="catalogCategoryBar"></div>
+        </div>
+        <div class="task-list-meta" id="catalogMeta"></div>
+        <div id="catalogListContainer" class="recipe-sections"></div>
       </section>
 
       <!-- タブ2：冷蔵庫 -->
@@ -94,11 +113,16 @@
       </section>
     </main>
 
-    <!-- 下部ナビゲーション（3タブ固定） -->
+    <!-- 下部ナビゲーション（4タブ固定） -->
     <nav class="bottom-nav" aria-label="メインナビゲーション">
       <button class="nav-btn active" data-tab="recipes">
         <span class="nav-icon">🍳</span>
-        <span class="nav-label">レシピ</span>
+        <span class="nav-label">作れる</span>
+      </button>
+      <button class="nav-btn" data-tab="catalog">
+        <span class="nav-icon">📚</span>
+        <span class="nav-label">一覧</span>
+        <span class="nav-count" id="navCatalogCount" hidden>0</span>
       </button>
       <button class="nav-btn" data-tab="fridge">
         <span class="nav-icon">🧊</span>
