@@ -270,7 +270,7 @@
     return data;
   }
 
-  async function apiPost(action, payload = {}) {
+  async function apiPost(action, payload = {}, retryCount = 0) {
     const res = await fetch(settings.apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // GAS CORSプリフライト回避
@@ -282,7 +282,12 @@
     });
     const data = await res.json();
     if (data.status !== 'ok') {
-      throw new Error(data.message || 'API更新エラー');
+      const msg = String(data.message || 'API更新エラー');
+      if (retryCount < 2 && /ロック|lock|実行中/i.test(msg)) {
+        await new Promise(r => setTimeout(r, 1200 + retryCount * 800));
+        return apiPost(action, payload, retryCount + 1);
+      }
+      throw new Error(msg);
     }
     return data;
   }
@@ -603,7 +608,7 @@
         recipeTitle: recipe.title,
         addToTask: true
       });
-      syncAllFromServer({ silent: true });
+      setTimeout(() => syncAllFromServer({ silent: true }), 1500);
     } catch (err) {
       state.inventory = prevSnapshot.inventory;
       state.tasks = prevSnapshot.tasks;

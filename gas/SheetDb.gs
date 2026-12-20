@@ -333,20 +333,62 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
   }
 
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  let hasLock = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (lock.tryLock(5000)) {
+      hasLock = true;
+      break;
+    }
+    Utilities.sleep(400);
+  }
+  if (!hasLock) {
+    throw new Error('別の更新処理が実行中です。数秒後にもう一度お試しください。');
+  }
   try {
     const ss = getOrCreateSpreadsheet_();
     ensureMasterAndInventoryInitialized_(ss);
-    const masterItems = getMasterItems_();
+
+    const masterSheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    const mLast = masterSheet.getLastRow();
+    const masterItems = [];
     const byId = {};
-    masterItems.forEach(function (m) { byId[m.id] = m; });
+    if (mLast >= 2) {
+      const mValues = masterSheet.getRange(2, 1, mLast - 1, 4).getValues();
+      for (let i = 0; i < mValues.length; i++) {
+        const id = String(mValues[i][0] || '').trim();
+        const name = String(mValues[i][1] || '').trim();
+        if (!id || !name) continue;
+        const category = String(mValues[i][2] || 'その他').trim();
+        const aliasesRaw = String(mValues[i][3] || '').trim();
+        const aliases = aliasesRaw
+          ? aliasesRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+          : [];
+        const obj = {
+          id: id,
+          name: name,
+          category: category,
+          aliases: aliases,
+          keywords: [name].concat(aliases),
+          isPerishable: PERISHABLE_CATEGORIES.indexOf(category) !== -1
+        };
+        masterItems.push(obj);
+        byId[id] = obj;
+      }
+    }
 
     const invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
-    const invMap = getInventoryMap_();
-    const now = overrideUpdatedAt || nowIso_();
+    const iLast = invSheet.getLastRow();
+    const invRows = iLast >= 2 ? invSheet.getRange(2, 1, iLast - 1, 3).getValues() : [];
+    const rowIdxById = {};
+    for (let i = 0; i < invRows.length; i++) {
+      const rid = String(invRows[i][0] || '').trim();
+      if (rid) rowIdxById[rid] = i;
+    }
 
+    const now = overrideUpdatedAt || nowIso_();
     const updated = [];
     const skipped = [];
+    let dirty = false;
 
     updates.forEach(function (u) {
       if (!u) return;
@@ -367,19 +409,19 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
         ? STOCK_STATUS.IN_STOCK
         : STOCK_STATUS.OUT_OF_STOCK;
 
-      const existing = invMap[target.id];
-      const prevStatus = existing ? existing.status : STOCK_STATUS.OUT_OF_STOCK;
       const updatedAt = u.updatedAt || now;
+      const idx = rowIdxById[target.id];
+      let prevStatus = STOCK_STATUS.OUT_OF_STOCK;
 
-      if (existing) {
-        invSheet.getRange(existing.rowIndex, 2, 1, 2).setValues([[nextStatus, updatedAt]]);
-        existing.status = nextStatus;
-        existing.updatedAt = updatedAt;
+      if (idx !== undefined) {
+        prevStatus = String(invRows[idx][1] || STOCK_STATUS.OUT_OF_STOCK).trim();
+        invRows[idx][1] = nextStatus;
+        invRows[idx][2] = updatedAt;
       } else {
-        const newRow = invSheet.getLastRow() + 1;
-        invSheet.getRange(newRow, 1, 1, 3).setValues([[target.id, nextStatus, updatedAt]]);
-        invMap[target.id] = { status: nextStatus, updatedAt: updatedAt, rowIndex: newRow };
+        rowIdxById[target.id] = invRows.length;
+        invRows.push([target.id, nextStatus, updatedAt]);
       }
+      dirty = true;
 
       updated.push({
         ingredientId: target.id,
@@ -392,8 +434,13 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
       });
     });
 
+    if (dirty && invRows.length > 0) {
+      invSheet.getRange(2, 1, invRows.length, 3).setValues(invRows);
+      SpreadsheetApp.flush();
+    }
+
     return { updated: updated, skipped: skipped };
   } finally {
-    lock.releaseLock();
+    if (hasLock) lock.releaseLock();
   }
 }
