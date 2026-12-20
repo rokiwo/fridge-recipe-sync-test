@@ -169,17 +169,20 @@
   // ============================================================
   // 設定・キャッシュ読み書き
   // ============================================================
+  const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
+  const DEFAULT_PASSCODE = 'fridge2026';
+
   function loadSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      if (!raw) return { apiUrl: '', passcode: 'fridge2026' };
+      if (!raw) return { apiUrl: DEFAULT_API_URL, passcode: DEFAULT_PASSCODE };
       const parsed = JSON.parse(raw);
       return {
-        apiUrl: String(parsed.apiUrl || '').trim(),
-        passcode: String(parsed.passcode || 'fridge2026').trim()
+        apiUrl: String(parsed.apiUrl || DEFAULT_API_URL).trim(),
+        passcode: String(parsed.passcode || DEFAULT_PASSCODE).trim()
       };
     } catch {
-      return { apiUrl: '', passcode: 'fridge2026' };
+      return { apiUrl: DEFAULT_API_URL, passcode: DEFAULT_PASSCODE };
     }
   }
 
