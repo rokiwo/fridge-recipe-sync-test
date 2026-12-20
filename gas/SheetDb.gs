@@ -1,0 +1,340 @@
+/**
+ * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ（テスト版）
+ * ファイル: SheetDb.gs
+ * 役割: 共通スプレッドシート（食材マスタ／冷蔵庫在庫）の初期化・CRUD・表記ゆれ照合
+ */
+
+// 初期50品目の定番食材マスタ（master_seed/ingredients_seed.csv と同期）
+const DEFAULT_MASTER_ITEMS = [
+  ['ING001', '豚こま肉', '肉・魚', '豚こま,豚小間,豚こま切れ,ぶたこま,豚肉'],
+  ['ING002', '豚バラ肉', '肉・魚', '豚バラ,豚ばら,豚バラスライス,ばら肉'],
+  ['ING003', '豚ロース肉', '肉・魚', '豚ロース,ロース肉,とんかつ用豚肉'],
+  ['ING004', '鶏もも肉', '肉・魚', '鶏もも,とりもも,鶏モモ,モモ肉'],
+  ['ING005', '鶏むね肉', '肉・魚', '鶏むね,とりむね,鶏ムネ,ムネ肉'],
+  ['ING006', '鶏ささみ', '肉・魚', 'ささみ,ササミ'],
+  ['ING007', '合いびき肉', '肉・魚', '合挽き肉,合びき肉,合い挽き肉,ひき肉,挽き肉'],
+  ['ING008', '豚ひき肉', '肉・魚', '豚挽き肉,ぶたひき肉'],
+  ['ING009', '鶏ひき肉', '肉・魚', '鶏挽き肉,とりひき肉'],
+  ['ING010', '牛肉', '肉・魚', '牛こま,牛バラ,牛小間,牛ロース,ぎゅうにく'],
+  ['ING011', '鮭', '肉・魚', 'さけ,サケ,生鮭,塩鮭,サーモン'],
+  ['ING012', 'サバ', '肉・魚', 'さば,鯖,塩サバ,塩さば'],
+  ['ING013', 'ツナ缶', '肉・魚', 'ツナ,シーチキン,まぐろ油漬け'],
+  ['ING014', '玉ねぎ', '野菜・きのこ', 'たまねぎ,タマネギ,玉葱,新玉ねぎ'],
+  ['ING015', 'にんじん', '野菜・きのこ', 'ニンジン,人参'],
+  ['ING016', 'じゃがいも', '野菜・きのこ', 'ジャガイモ,じゃが芋,男爵,メークイン'],
+  ['ING017', 'キャベツ', '野菜・きのこ', 'きゃべつ,春キャベツ'],
+  ['ING018', '白菜', '野菜・きのこ', 'はくさい,ハクサイ'],
+  ['ING019', 'もやし', '野菜・きのこ', 'モヤシ,緑豆もやし'],
+  ['ING020', 'ピーマン', '野菜・きのこ', 'ぴーまん,パプリカ'],
+  ['ING021', 'なす', '野菜・きのこ', 'ナス,茄子,長なす'],
+  ['ING022', 'きゅうり', '野菜・きのこ', 'キュウリ,胡瓜'],
+  ['ING023', 'トマト', '野菜・きのこ', 'とまと,ミニトマト,プチトマト'],
+  ['ING024', 'レタス', '野菜・きのこ', 'れたす,サニーレタス'],
+  ['ING025', '長ねぎ', '野菜・きのこ', 'ねぎ,ネギ,白ねぎ,青ねぎ,小ねぎ,万能ねぎ'],
+  ['ING026', 'にんにく', '野菜・きのこ', 'ニンニク,大蒜,おろしにんにく'],
+  ['ING027', 'しょうが', '野菜・きのこ', 'ショウガ,生姜,おろししょうが'],
+  ['ING028', 'ほうれん草', '野菜・きのこ', 'ほうれんそう,ホウレン草,小松菜'],
+  ['ING029', '大根', '野菜・きのこ', 'だいこん,ダイコン'],
+  ['ING030', 'ブロッコリー', '野菜・きのこ', 'ぶろっこりー'],
+  ['ING031', 'しめじ', '野菜・きのこ', 'シメジ,ぶなしめじ'],
+  ['ING032', 'えのき', '野菜・きのこ', 'エノキ,えのき茸'],
+  ['ING033', 'しいたけ', '野菜・きのこ', 'シイタケ,椎茸,生しいたけ'],
+  ['ING034', 'まいたけ', '野菜・きのこ', 'マイタケ,舞茸'],
+  ['ING035', '卵', '乳製品・卵', 'たまご,タマゴ,玉子,鶏卵'],
+  ['ING036', '牛乳', '乳製品・卵', 'ミルク,ぎゅうにゅう'],
+  ['ING037', 'バター', '乳製品・卵', '有塩バター,無塩バター'],
+  ['ING038', 'チーズ', '乳製品・卵', 'ピザ用チーズ,とろけるチーズ,スライスチーズ,粉チーズ'],
+  ['ING039', 'ヨーグルト', '乳製品・卵', 'プレーンヨーグルト'],
+  ['ING040', '豆腐', '豆腐・加工品', '木綿豆腐,絹ごし豆腐,絹豆腐,とうふ'],
+  ['ING041', '油揚げ', '豆腐・加工品', 'うすあげ,あぶらあげ'],
+  ['ING042', '納豆', '豆腐・加工品', 'なっとう'],
+  ['ING043', 'ベーコン', '豆腐・加工品', 'ハーフベーコン,厚切りベーコン'],
+  ['ING044', 'ウインナー', '豆腐・加工品', 'ソーセージ,シャウエッセン'],
+  ['ING045', 'ハム', '豆腐・加工品', 'ロースハム'],
+  ['ING046', 'ちくわ', '豆腐・加工品', '竹輪'],
+  ['ING047', '米', '主食・乾物', 'お米,白米,ごはん,ご飯'],
+  ['ING048', '食パン', '主食・乾物', 'パン,バゲット,ロールパン'],
+  ['ING049', 'うどん', '主食・乾物', '冷凍うどん,ゆでうどん,乾麺うどん'],
+  ['ING050', 'パスタ', '主食・乾物', 'スパゲッティ,マカロニ']
+];
+
+/**
+ * 共通スプレッドシートを取得（未作成時は新規作成してプロパティに保存）
+ */
+function getOrCreateSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const savedId = String(props.getProperty(PROP_KEYS.SPREADSHEET_ID) || '').trim();
+  if (savedId) {
+    try {
+      return SpreadsheetApp.openById(savedId);
+    } catch (err) {
+      Logger.log('既存SPREADSHEET_IDを開けないため新規作成します: ' + err.message);
+    }
+  }
+
+  const ss = SpreadsheetApp.create(DEFAULT_SPREADSHEET_NAME);
+  props.setProperty(PROP_KEYS.SPREADSHEET_ID, ss.getId());
+  return ss;
+}
+
+/**
+ * 2シート（食材マスタ／冷蔵庫在庫）とヘッダー・初期50品目を保証する
+ */
+function ensureMasterAndInventoryInitialized_(ss) {
+  const spreadsheet = ss || getOrCreateSpreadsheet_();
+
+  // シート1: 食材マスタ
+  let masterSheet = spreadsheet.getSheetByName(SHEET_NAMES.MASTER);
+  if (!masterSheet) {
+    const first = spreadsheet.getSheets()[0];
+    if (first && first.getLastRow() === 0 && first.getName() !== SHEET_NAMES.INVENTORY) {
+      masterSheet = first;
+      masterSheet.setName(SHEET_NAMES.MASTER);
+    } else {
+      masterSheet = spreadsheet.insertSheet(SHEET_NAMES.MASTER);
+    }
+  }
+
+  if (masterSheet.getLastRow() === 0) {
+    masterSheet.appendRow(['食材ID', '標準名', 'カテゴリ', '表記ゆれキーワード']);
+    masterSheet.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#FFF7ED');
+    masterSheet.setFrozenRows(1);
+    masterSheet.getRange(2, 1, DEFAULT_MASTER_ITEMS.length, 4).setValues(DEFAULT_MASTER_ITEMS);
+  }
+
+  // シート2: 冷蔵庫在庫
+  let invSheet = spreadsheet.getSheetByName(SHEET_NAMES.INVENTORY);
+  if (!invSheet) {
+    invSheet = spreadsheet.insertSheet(SHEET_NAMES.INVENTORY);
+  }
+
+  if (invSheet.getLastRow() === 0) {
+    invSheet.appendRow(['食材ID', 'ステータス', '最終更新日時']);
+    invSheet.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#ECFDF5');
+    invSheet.setFrozenRows(1);
+    const now = nowIso_();
+    const initialRows = DEFAULT_MASTER_ITEMS.map(function (row) {
+      return [row[0], STOCK_STATUS.OUT_OF_STOCK, now];
+    });
+    invSheet.getRange(2, 1, initialRows.length, 3).setValues(initialRows);
+  }
+
+  return Math.max(0, masterSheet.getLastRow() - 1);
+}
+
+/**
+ * 文字列正規化（ひらがな・カタカナ揺れは残しつつ空白・記号・カッコ注記を整理）
+ */
+function normalizeText_(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/[・、,／/!！?？「」『』【】]/g, '')
+    .trim();
+}
+
+/**
+ * 食材マスタ全件を取得
+ */
+function getMasterItems_() {
+  const ss = getOrCreateSpreadsheet_();
+  ensureMasterAndInventoryInitialized_(ss);
+  const sheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  const values = sheet.getRange(2, 1, lastRow - 1, 4).getValues();
+  const items = [];
+  for (let i = 0; i < values.length; i++) {
+    const id = String(values[i][0] || '').trim();
+    const name = String(values[i][1] || '').trim();
+    if (!id || !name) continue;
+    const category = String(values[i][2] || 'その他').trim();
+    const aliasesRaw = String(values[i][3] || '').trim();
+    const aliases = aliasesRaw
+      ? aliasesRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+      : [];
+    items.push({
+      id: id,
+      name: name,
+      category: category,
+      aliases: aliases,
+      keywords: [name].concat(aliases),
+      isPerishable: PERISHABLE_CATEGORIES.indexOf(category) !== -1
+    });
+  }
+  return items;
+}
+
+/**
+ * 冷蔵庫在庫マップを取得 ({ [ingredientId]: { status, updatedAt, rowIndex } })
+ */
+function getInventoryMap_() {
+  const ss = getOrCreateSpreadsheet_();
+  ensureMasterAndInventoryInitialized_(ss);
+  const sheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+  const lastRow = sheet.getLastRow();
+  const map = {};
+  if (lastRow < 2) return map;
+
+  const values = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+  for (let i = 0; i < values.length; i++) {
+    const id = String(values[i][0] || '').trim();
+    if (!id) continue;
+    const rawStatus = String(values[i][1] || STOCK_STATUS.OUT_OF_STOCK).trim();
+    const status = (rawStatus === STOCK_STATUS.IN_STOCK) ? STOCK_STATUS.IN_STOCK : STOCK_STATUS.OUT_OF_STOCK;
+    const updatedAt = values[i][2] ? formatCellDateIso_(values[i][2]) : '';
+    map[id] = {
+      status: status,
+      updatedAt: updatedAt,
+      rowIndex: i + 2
+    };
+  }
+  return map;
+}
+
+function formatCellDateIso_(val) {
+  if (val instanceof Date) {
+    return val.toISOString();
+  }
+  const s = String(val || '').trim();
+  if (!s) return '';
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+/**
+ * マスタと在庫を結合した一覧を取得
+ */
+function getInventoryJoined_() {
+  const masterItems = getMasterItems_();
+  const invMap = getInventoryMap_();
+  return masterItems.map(function (item) {
+    const inv = invMap[item.id] || { status: STOCK_STATUS.OUT_OF_STOCK, updatedAt: '' };
+    return {
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      aliases: item.aliases,
+      isPerishable: item.isPerishable,
+      status: inv.status,
+      inStock: inv.status === STOCK_STATUS.IN_STOCK,
+      updatedAt: inv.updatedAt
+    };
+  });
+}
+
+/**
+ * テキスト（ToDoタスク名・レシピ材料名等）を定番食材マスタと照合
+ * 1. 完全一致を最優先
+ * 2. 部分一致は長いキーワード優先（誤爆防止）
+ */
+function matchIngredientByText_(text, masterItems) {
+  const normalized = normalizeText_(text);
+  if (!normalized) return null;
+
+  const list = masterItems || getMasterItems_();
+
+  // 1. 完全一致
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    for (let j = 0; j < item.keywords.length; j++) {
+      if (normalizeText_(item.keywords[j]) === normalized) {
+        return item;
+      }
+    }
+  }
+
+  // 2. 部分一致（キーワード長降順）
+  let bestMatch = null;
+  let bestLen = 0;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i];
+    for (let j = 0; j < item.keywords.length; j++) {
+      const kw = normalizeText_(item.keywords[j]);
+      if (!kw || kw.length < 2) continue;
+      if (normalized.indexOf(kw) !== -1 && kw.length > bestLen) {
+        bestMatch = item;
+        bestLen = kw.length;
+      }
+    }
+  }
+  return bestMatch;
+}
+
+/**
+ * 単一または複数の在庫ステータスを更新
+ * @param {Array<{ingredientId?: string, name?: string, status: string}>} updates
+ * @param {string=} overrideUpdatedAt 任意で更新日時を指定（ToDo完了時刻の引き継ぎ等）
+ */
+function bulkSetStockStatus_(updates, overrideUpdatedAt) {
+  if (!Array.isArray(updates) || updates.length === 0) {
+    return { updated: [], skipped: [] };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    ensureMasterAndInventoryInitialized_(ss);
+    const masterItems = getMasterItems_();
+    const byId = {};
+    masterItems.forEach(function (m) { byId[m.id] = m; });
+
+    const invSheet = ss.getSheetByName(SHEET_NAMES.INVENTORY);
+    const invMap = getInventoryMap_();
+    const now = overrideUpdatedAt || nowIso_();
+
+    const updated = [];
+    const skipped = [];
+
+    updates.forEach(function (u) {
+      if (!u) return;
+      let target = null;
+      if (u.ingredientId && byId[String(u.ingredientId).trim()]) {
+        target = byId[String(u.ingredientId).trim()];
+      } else if (u.name) {
+        target = matchIngredientByText_(u.name, masterItems);
+      }
+
+      if (!target) {
+        skipped.push({ input: u.ingredientId || u.name || '', reason: 'not_in_master' });
+        return;
+      }
+
+      const rawStatus = String(u.status || '').trim();
+      const nextStatus = (rawStatus === STOCK_STATUS.IN_STOCK || rawStatus === 'in' || u.inStock === true)
+        ? STOCK_STATUS.IN_STOCK
+        : STOCK_STATUS.OUT_OF_STOCK;
+
+      const existing = invMap[target.id];
+      const prevStatus = existing ? existing.status : STOCK_STATUS.OUT_OF_STOCK;
+      const updatedAt = u.updatedAt || now;
+
+      if (existing) {
+        invSheet.getRange(existing.rowIndex, 2, 1, 2).setValues([[nextStatus, updatedAt]]);
+        existing.status = nextStatus;
+        existing.updatedAt = updatedAt;
+      } else {
+        const newRow = invSheet.getLastRow() + 1;
+        invSheet.getRange(newRow, 1, 1, 3).setValues([[target.id, nextStatus, updatedAt]]);
+        invMap[target.id] = { status: nextStatus, updatedAt: updatedAt, rowIndex: newRow };
+      }
+
+      updated.push({
+        ingredientId: target.id,
+        name: target.name,
+        category: target.category,
+        prevStatus: prevStatus,
+        status: nextStatus,
+        inStock: nextStatus === STOCK_STATUS.IN_STOCK,
+        updatedAt: updatedAt
+      });
+    });
+
+    return { updated: updated, skipped: skipped };
+  } finally {
+    lock.releaseLock();
+  }
+}
