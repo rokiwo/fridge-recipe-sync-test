@@ -3,7 +3,7 @@
   "name": "冷蔵庫・レシピ・買い物 統合アプリ（テスト版）",
   "short_name": "冷蔵庫(試)",
   "description": "冷蔵庫の在庫（あり／なし）・レシピ照合・Google ToDo買い物リストを1画面でシームレスに連携するPWA",
-  "start_url": "./index.html?v=5",
+  "start_url": "./index.html?v=8",
   "scope": "./",
   "display": "standalone",
   "background_color": "#FAF8F5",
