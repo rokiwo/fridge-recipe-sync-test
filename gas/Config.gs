@@ -6,7 +6,7 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '2.0.0-ai-full';
+const APP_VERSION = '2.0.1-helium';
 const DAILY_AI_LIMIT = 70;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）

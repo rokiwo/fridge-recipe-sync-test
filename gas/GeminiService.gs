@@ -8,7 +8,7 @@
  *   4. 冷蔵庫×レシピ集の好み学習による「今晩のおすすめ3案（代用提案付き）」
  */
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-helium';
 const VALID_MASTER_CATEGORIES = ['肉・魚', '野菜・きのこ', '乳製品・卵', '豆腐・加工品', '主食・乾物', '調味料'];
 
 function hasGeminiApiKey_() {
@@ -71,7 +71,7 @@ function consumeAiQuota_() {
   return st;
 }
 
-function callGeminiJson_(parts, responseSchema, temperature) {
+function callGeminiJson_(parts, responseSchema, temperature, thinkingLevel) {
   const apiKey = requireGeminiApiKey_();
   consumeAiQuota_();
 
@@ -83,7 +83,10 @@ function callGeminiJson_(parts, responseSchema, temperature) {
     generationConfig: {
       temperature: (typeof temperature === 'number') ? temperature : 0.2,
       responseMimeType: 'application/json',
-      responseSchema: responseSchema
+      responseSchema: responseSchema,
+      thinkingConfig: {
+        thinkingLevel: thinkingLevel || 'LOW'
+      }
     }
   };
 
@@ -101,13 +104,19 @@ function callGeminiJson_(parts, responseSchema, temperature) {
   }
 
   const json = JSON.parse(text);
-  const raw = json &&
+  const partsList = (json &&
     json.candidates &&
     json.candidates[0] &&
     json.candidates[0].content &&
-    json.candidates[0].content.parts &&
-    json.candidates[0].content.parts[0] &&
-    json.candidates[0].content.parts[0].text;
+    json.candidates[0].content.parts) || [];
+
+  let raw = '';
+  for (let i = 0; i < partsList.length; i++) {
+    if (partsList[i] && !partsList[i].thought && partsList[i].text) {
+      raw = partsList[i].text;
+      break;
+    }
+  }
 
   if (!raw) {
     throw new Error('Gemini API から空のレスポンスが返りました。');
@@ -168,7 +177,7 @@ function classifyCompletedTasksWithGemini_(rawTitles, masterItems) {
     required: ['results']
   };
 
-  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.1);
+  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.1, 'MINIMAL');
   return Array.isArray(parsed.results) ? parsed.results : [];
 }
 
@@ -241,7 +250,7 @@ function extractReceiptIngredientsWithGemini_(base64Image, mimeType, masterItems
     }
   ];
 
-  const parsed = callGeminiJson_(parts, schema, 0.1);
+  const parsed = callGeminiJson_(parts, schema, 0.1, 'LOW');
   return {
     storeName: String(parsed.storeName || '').trim(),
     items: Array.isArray(parsed.items) ? parsed.items : [],
@@ -319,7 +328,7 @@ function parseNaturalVoiceCommandWithGemini_(transcript, masterItems) {
     required: ['purchased', 'consumed', 'shoppingOnly']
   };
 
-  return callGeminiJson_([{ text: promptText }], schema, 0.1);
+  return callGeminiJson_([{ text: promptText }], schema, 0.1, 'MINIMAL');
 }
 
 /**
@@ -373,7 +382,7 @@ function suggestTonightMenusWithGemini_(inStockNames, recipes, hint) {
     required: ['suggestions']
   };
 
-  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.55);
+  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.55, 'LOW');
   return {
     usedStockCount: names.length,
     suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : []
