@@ -279,11 +279,8 @@ function syncCompletedTasksToInventory_() {
     const inv = invMap[t.ingredientId];
     const invUpdatedMs = (inv && inv.updatedAt) ? Date.parse(inv.updatedAt) : 0;
 
-    // 在庫の最終更新より新しい完了イベントのみ反映
+    // 在庫の最終更新より新しい完了イベントのみ反映（すでに「あり」でも買い足し時は最終更新日時を最新化）
     if (invUpdatedMs && completedMs <= invUpdatedMs) return;
-
-    // すでに「あり」なら時刻更新のみスキップ
-    if (inv && inv.status === STOCK_STATUS.IN_STOCK) return;
 
     const prev = updatesById[t.ingredientId];
     if (!prev || completedMs > Date.parse(prev.updatedAt)) {
