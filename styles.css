@@ -1201,6 +1201,58 @@ button, label, a {
   color: var(--primary-dark);
 }
 
+.nav-add-btn {
+  color: var(--primary-dark);
+}
+
+.nav-add-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fb923c 0%, #ea580c 100%);
+  color: #fff;
+  font-size: 1.3rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(234, 88, 12, 0.32);
+  margin-bottom: 1px;
+  transition: transform 0.12s ease;
+}
+
+.nav-add-btn:active .nav-add-circle {
+  transform: scale(0.92);
+}
+
+.btn-fridge-open {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #a7f3d0;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: #065f46;
+  font-size: 0.82rem;
+  font-weight: 800;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-fridge-open span {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #059669;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
 .nav-icon {
   font-size: 1.24rem;
   line-height: 1;

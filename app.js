@@ -6,8 +6,7 @@
   // ============================================================
   const STORAGE_KEYS = {
     SETTINGS: 'fridgeSync.settings.v1',
-    CACHE: 'fridgeSync.cache.v1',
-    PHOTO_CACHE: 'fridgeSync.photos.v1'
+    CACHE: 'fridgeSync.cache.v1'
   };
 
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
@@ -226,8 +225,8 @@
   let currentTab = 'catalog';
   let catalogCategory = 'すべて';
   let readyCategory = 'すべて';
-  let fridgeViewMode = 'instock'; // 'instock' | 'edit'
   let fridgeKindFilter = 'all'; // 'all' | 'food' | 'seasoning'
+  let settingsFridgeKindFilter = 'all'; // 'all' | 'food' | 'seasoning'
   const openFridgeCats = new Set(); // 初期は全カテゴリ閉じた状態
   const openRestockCats = new Set(); // 初期は全カテゴリ閉じた状態
   const pendingStockUpdates = new Map(); // { ingredientId -> { ingredientId, status, updatedAt } }
@@ -704,12 +703,10 @@
   function updateModeBadge() {
     const badge = document.getElementById('modeBadge');
     const pill = document.getElementById('settingsBtn');
-    if (isLiveMode()) {
-      if (badge) badge.textContent = '連携中';
-      if (pill) pill.classList.add('live');
-    } else {
-      if (badge) badge.textContent = 'デモ';
-      if (pill) pill.classList.remove('live');
+    if (badge) badge.textContent = '設定';
+    if (pill) {
+      pill.classList.toggle('live', isLiveMode());
+      pill.title = isLiveMode() ? '設定（連携中）' : '設定（デモ）';
     }
   }
 
@@ -823,7 +820,7 @@
     try {
       await apiPost('setStock', { ingredientId, status: 'あり', addToTask: false });
       if (taskId && !taskId.startsWith('tmp-')) {
-        await apiPost('completeTask', { taskId, title: target.name });
+        await apiPost('deleteTask', { taskId });
       }
     } catch (err) {
       showToast('取り消し同期に失敗: ' + err.message);
@@ -971,6 +968,7 @@
     const parts = splitVoiceItems(transcript);
     const matchedIds = [];
     const matchedNames = [];
+    const completedIds = new Set();
     const completedTaskNames = [];
     const unmatched = [];
 
@@ -990,6 +988,7 @@
           )
         );
         if (matchingTask) {
+          completedIds.add(m.id);
           completedTaskNames.push(matchingTask.title);
           completeShoppingTask(matchingTask.id);
         }
@@ -1012,7 +1011,10 @@
           item.status = 'あり';
           item.updatedAt = now;
           openFridgeCats.add(item.category);
-          queueStockUpdate(item.id, 'あり');
+          // タスク完了済みの食材は completeTask 側で在庫「あり」更新されるため二重送信を回避
+          if (!completedIds.has(id)) {
+            queueStockUpdate(item.id, 'あり');
+          }
         }
       });
       saveCache();
@@ -1230,7 +1232,6 @@
         recipeTitle: recipe.title,
         addToTask
       });
-      setTimeout(() => syncAllFromServer({ silent: true }), 1500);
     } catch (err) {
       state.inventory = prevSnapshot.inventory;
       state.tasks = prevSnapshot.tasks;
@@ -1301,12 +1302,19 @@
     }
 
     const fBadge = document.getElementById('navFridgeCount');
-    fBadge.textContent = String(inStockCount);
-    fBadge.hidden = inStockCount === 0;
+    if (fBadge) {
+      fBadge.textContent = String(inStockCount);
+      fBadge.hidden = inStockCount === 0;
+    }
+
+    const readyFridgeBadge = document.getElementById('readyFridgeBadge');
+    if (readyFridgeBadge) readyFridgeBadge.textContent = String(inStockCount);
 
     const sBadge = document.getElementById('navShoppingCount');
-    sBadge.textContent = String(activeTaskCount);
-    sBadge.hidden = activeTaskCount === 0;
+    if (sBadge) {
+      sBadge.textContent = String(activeTaskCount);
+      sBadge.hidden = activeTaskCount === 0;
+    }
 
     const segIn = document.getElementById('segInStockCount');
     if (segIn) segIn.textContent = String(inStockCount);
@@ -1527,32 +1535,17 @@
   }
 
   function renderFridgeTab() {
-    const inStockPanel = document.getElementById('fridgeInStockPanel');
-    const editPanel = document.getElementById('fridgeEditPanel');
-    const hintEl = document.getElementById('fridgeModeHint');
-
-    document.querySelectorAll('.segment-btn').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.mode === fridgeViewMode);
-    });
-    if (inStockPanel) inStockPanel.hidden = fridgeViewMode !== 'instock';
-    if (editPanel) editPanel.hidden = fridgeViewMode !== 'edit';
-    if (hintEl) {
-      hintEl.innerHTML = fridgeViewMode === 'instock'
-        ? 'カテゴリを開いて<strong>1タップで「なし」＆買い物リストへ追加</strong>できます。'
-        : '緑が<strong>「あり」</strong>、グレーが<strong>「なし」</strong>。連続タップでまとめて保存されます。';
-    }
-
     document.querySelectorAll('#fridgeTypeFilter .kind-pill').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.kind === fridgeKindFilter);
     });
 
     const searchEl = document.getElementById('fridgeSearchInput');
     const q = normalizeText(searchEl ? searchEl.value : '');
+    renderFridgeInStockList(q);
 
-    if (fridgeViewMode === 'instock') {
-      renderFridgeInStockList(q);
-    } else {
-      renderRestockGrid(q);
+    // 設定シート内の全品目編集リストも常に最新化
+    if (!document.getElementById('settingsBackdrop').hidden) {
+      renderRestockGrid();
     }
   }
 
@@ -1616,14 +1609,21 @@
     });
   }
 
-  function renderRestockGrid(qArg) {
-    const searchEl = document.getElementById('fridgeSearchInput');
-    const q = typeof qArg === 'string' ? qArg : normalizeText(searchEl ? searchEl.value : '');
+  function renderRestockGrid() {
     const container = document.getElementById('restockGrid');
+    if (!container) return;
     container.innerHTML = '';
 
+    document.querySelectorAll('#settingsFridgeTypeFilter .kind-pill').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.kind === settingsFridgeKindFilter);
+    });
+
+    const searchEl = document.getElementById('settingsFridgeSearchInput');
+    const q = normalizeText(searchEl ? searchEl.value : '');
+
     const filtered = state.inventory.filter(i => {
-      if (!matchesFridgeKindFilter(i)) return false;
+      if (settingsFridgeKindFilter === 'food' && isSeasoningItem(i)) return false;
+      if (settingsFridgeKindFilter === 'seasoning' && !isSeasoningItem(i)) return false;
       if (!q) return true;
       return normalizeText(i.name).includes(q) || (i.aliases || []).some(a => normalizeText(a).includes(q));
     });
@@ -1915,6 +1915,7 @@
     if (skillEl) skillEl.value = GEMINI_ARRANGE_SKILL_PROMPT;
     const recSkillEl = document.getElementById('receiptSkillPromptText');
     if (recSkillEl) recSkillEl.value = GEMINI_RECEIPT_SKILL_PROMPT;
+    renderRestockGrid();
     document.getElementById('settingsBackdrop').hidden = false;
     pushModalHistory('settings');
   }
@@ -2106,7 +2107,7 @@
   // イベント配線
   // ============================================================
   function bindEvents() {
-    document.querySelectorAll('.nav-btn').forEach(btn => {
+    document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
       btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
@@ -2182,12 +2183,29 @@
     const fridgeSearchInput = document.getElementById('fridgeSearchInput');
     if (fridgeSearchInput) fridgeSearchInput.addEventListener('input', renderFridgeTab);
 
-    document.querySelectorAll('.segment-btn').forEach(btn => {
+    const settingsFridgeSearchInput = document.getElementById('settingsFridgeSearchInput');
+    if (settingsFridgeSearchInput) settingsFridgeSearchInput.addEventListener('input', renderRestockGrid);
+
+    document.querySelectorAll('#settingsFridgeTypeFilter .kind-pill').forEach(btn => {
       btn.addEventListener('click', () => {
-        fridgeViewMode = btn.dataset.mode || 'instock';
-        renderFridgeTab();
+        settingsFridgeKindFilter = btn.dataset.kind || 'all';
+        renderRestockGrid();
       });
     });
+
+    const openFridgeFromReadyBtn = document.getElementById('openFridgeFromReadyBtn');
+    if (openFridgeFromReadyBtn) {
+      openFridgeFromReadyBtn.addEventListener('click', () => switchTab('fridge'));
+    }
+
+    const openFridgeInitFromPanelBtn = document.getElementById('openFridgeInitFromPanelBtn');
+    if (openFridgeInitFromPanelBtn) {
+      openFridgeInitFromPanelBtn.addEventListener('click', () => {
+        openSettingsSheet();
+        const r = document.getElementById('restockGrid');
+        if (r) setTimeout(() => r.scrollIntoView({ behavior: 'smooth', block: 'center' }), 120);
+      });
+    }
 
     document.querySelectorAll('#fridgeTypeFilter .kind-pill').forEach(btn => {
       btn.addEventListener('click', () => {

@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=19" />
+  <link rel="stylesheet" href="./styles.css?v=22" />
 </head>
 <body>
   <div class="app-shell">
@@ -32,9 +32,9 @@
           <svg id="syncIcon" class="sync-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           <span>更新</span>
         </button>
-        <button type="button" class="header-status-pill" id="settingsBtn" title="連携設定・Geminiスキル">
+        <button type="button" class="header-status-pill" id="settingsBtn" title="設定・冷蔵庫初期設定・Geminiスキル">
           <span class="status-dot" id="statusDot"></span>
-          <span id="modeBadge">デモ</span>
+          <span id="modeBadge">設定</span>
         </button>
         <a href="./manual.html" target="_blank" rel="noopener" class="header-help-btn" title="使い方・説明書" aria-label="使い方・説明書">📖</a>
       </div>
@@ -48,18 +48,15 @@
       <!-- タブ1：レシピ一覧（トップ画面・2列写真グリッド） -->
       <section class="tab-panel active" id="tab-catalog" aria-label="レシピ一覧">
         <div class="catalog-controls">
-          <div class="catalog-top-row">
-            <div class="search-wrap">
-              <span class="search-icon" aria-hidden="true">🔍</span>
-              <input
-                type="search"
-                id="catalogSearchInput"
-                class="text-input search-input"
-                placeholder="料理名・材料・タグで検索"
-                autocomplete="off"
-              />
-            </div>
-            <button type="button" class="btn-primary btn-register" id="openRegisterBtn">＋ 登録</button>
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              id="catalogSearchInput"
+              class="text-input search-input"
+              placeholder="料理名・材料・タグで検索"
+              autocomplete="off"
+            />
           </div>
           <div class="category-filter-bar no-scrollbar" id="catalogCategoryBar"></div>
         </div>
@@ -87,9 +84,14 @@
 
         <div class="recipe-toolbar">
           <div class="summary-pills" id="recipeSummary"></div>
-          <button class="btn-ai-pill" id="aiArrangeTopBtn">
-            ✨ 余り食材でGeminiアレンジ
-          </button>
+          <div class="fridge-action-row">
+            <button type="button" class="btn-fridge-open" id="openFridgeFromReadyBtn">
+              🧊 冷蔵庫 <span id="readyFridgeBadge">0</span>
+            </button>
+            <button type="button" class="btn-ai-pill" style="flex:1;" id="aiArrangeTopBtn">
+              ✨ 余り食材でGeminiアレンジ
+            </button>
+          </div>
         </div>
 
         <div id="recipeListContainer" class="recipe-sections"></div>
@@ -98,9 +100,8 @@
         </button>
       </section>
 
-      <!-- タブ3：冷蔵庫（完全刷新：あるもの／追加・編集の2モード） -->
+      <!-- 冷蔵庫（あるもの専用・初期設定は設定シート内へ移動） -->
       <section class="tab-panel" id="tab-fridge" aria-label="冷蔵庫">
-        <!-- コンパクトな1行アクションバー -->
         <div class="fridge-quick-actions">
           <button type="button" class="quick-act-btn voice" id="fridgeVoiceBtn">
             <span>🎤</span><span>音声登録</span>
@@ -115,21 +116,11 @@
 
         <div class="batch-status" id="batchStatus" hidden></div>
 
-        <!-- 2モード切替セグメント -->
-        <div class="segment-control" role="tablist" aria-label="冷蔵庫表示モード">
-          <button type="button" class="segment-btn active" id="segInStockBtn" data-mode="instock">
-            あるもの <span class="seg-count" id="segInStockCount">0</span>
-          </button>
-          <button type="button" class="segment-btn" id="segEditBtn" data-mode="edit">
-            追加・編集 <span class="seg-count" id="segAllCount">0</span>
-          </button>
-        </div>
-
         <!-- 検索＋すべて／食材／調味料 絞り込み -->
         <div class="fridge-filter-row">
           <div class="search-wrap" style="flex:1;">
             <span class="search-icon" aria-hidden="true">🔍</span>
-            <input type="search" id="fridgeSearchInput" class="text-input search-input" placeholder="食材・調味料を検索" autocomplete="off" />
+            <input type="search" id="fridgeSearchInput" class="text-input search-input" placeholder="あるものを検索" autocomplete="off" />
           </div>
           <div class="kind-pills" id="fridgeTypeFilter">
             <button type="button" class="kind-pill active" data-kind="all">全て</button>
@@ -138,35 +129,14 @@
           </div>
         </div>
 
-        <p class="helper-hint" id="fridgeModeHint">
-          カテゴリを開いて<strong>1タップで「なし」＆買い物リストへ追加</strong>できます。
+        <p class="helper-hint">
+          「あり」のものだけ表示中。<strong>1タップで「なし」＆買い物リストへ追加</strong>（初期設定・全品目編集は右上の <strong>● 設定</strong> から）。
         </p>
 
-        <!-- あるものモード -->
-        <div id="fridgeInStockPanel">
-          <div id="fridgeChipsContainer" class="fridge-categories"></div>
-        </div>
-
-        <!-- 追加・編集モード -->
-        <div id="fridgeEditPanel" hidden>
-          <div id="restockGrid" class="fridge-categories"></div>
-
-          <form id="addMasterForm" class="add-master-card">
-            <div class="add-master-title">＋ マスタにない定番食材・調味料を新規追加</div>
-            <div class="add-master-row">
-              <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
-              <select id="newMasterCategory" class="text-input select-cat">
-                <option value="肉・魚">肉・魚</option>
-                <option value="野菜・きのこ" selected>野菜・きのこ</option>
-                <option value="乳製品・卵">乳製品・卵</option>
-                <option value="豆腐・加工品">豆腐・加工品</option>
-                <option value="主食・乾物">主食・乾物</option>
-                <option value="調味料">調味料</option>
-              </select>
-            </div>
-            <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
-          </form>
-        </div>
+        <div id="fridgeChipsContainer" class="fridge-categories"></div>
+        <button type="button" class="btn-secondary full" id="openFridgeInitFromPanelBtn" style="margin-top:8px;">
+          ⚙️ 冷蔵庫の中身を一括設定・新規追加する
+        </button>
       </section>
 
       <!-- タブ4：買い物（Google ToDoリスト同期） -->
@@ -197,7 +167,7 @@
       </section>
     </main>
 
-    <!-- 下部ナビゲーション（4タブ固定：一覧を左端トップに） -->
+    <!-- 下部ナビゲーション（4タブ：一覧・作れる・＋登録・買い物） -->
     <nav class="bottom-nav" aria-label="メインナビゲーション">
       <button class="nav-btn active" data-tab="catalog">
         <span class="nav-icon">📚</span>
@@ -209,10 +179,9 @@
         <span class="nav-label">作れる</span>
         <span class="nav-count ready-badge" id="navReadyCount" hidden>0</span>
       </button>
-      <button class="nav-btn" data-tab="fridge">
-        <span class="nav-icon">🧊</span>
-        <span class="nav-label">冷蔵庫</span>
-        <span class="nav-count" id="navFridgeCount" hidden>0</span>
+      <button type="button" class="nav-btn nav-add-btn" id="openRegisterBtn" aria-label="レシピを登録">
+        <span class="nav-add-circle">＋</span>
+        <span class="nav-label">登録</span>
       </button>
       <button class="nav-btn" data-tab="shopping">
         <span class="nav-icon">🛒</span>
@@ -263,8 +232,43 @@
         </form>
 
         <div class="skill-prompt-section">
+          <h3 class="recipe-section-title" style="margin-top:8px;">🧊 冷蔵庫の中身・初期設定（<span id="segAllCount">0</span>品目）</h3>
+          <p class="field-help" style="margin-bottom:8px;">
+            緑が<strong>「あり」</strong>、グレーが<strong>「なし」</strong>。連続タップでまとめて保存されます。
+          </p>
+          <div class="fridge-filter-row">
+            <div class="search-wrap" style="flex:1;">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="settingsFridgeSearchInput" class="text-input search-input" placeholder="全品目から検索" autocomplete="off" />
+            </div>
+            <div class="kind-pills" id="settingsFridgeTypeFilter">
+              <button type="button" class="kind-pill active" data-kind="all">全て</button>
+              <button type="button" class="kind-pill" data-kind="food">食材</button>
+              <button type="button" class="kind-pill" data-kind="seasoning">調味</button>
+            </div>
+          </div>
+          <div id="restockGrid" class="fridge-categories"></div>
+
+          <form id="addMasterForm" class="add-master-card">
+            <div class="add-master-title">＋ マスタにない定番食材・調味料を新規追加</div>
+            <div class="add-master-row">
+              <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
+              <select id="newMasterCategory" class="text-input select-cat">
+                <option value="肉・魚">肉・魚</option>
+                <option value="野菜・きのこ" selected>野菜・きのこ</option>
+                <option value="乳製品・卵">乳製品・卵</option>
+                <option value="豆腐・加工品">豆腐・加工品</option>
+                <option value="主食・乾物">主食・乾物</option>
+                <option value="調味料">調味料</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
+          </form>
+        </div>
+
+        <div class="skill-prompt-section">
           <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
-          <p class="field-help" style="text-align:right;margin-top:6px;">アプリバージョン: <strong>v21</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:6px;">アプリバージョン: <strong>v22</strong></p>
         </div>
 
         <div class="skill-prompt-section">
@@ -277,8 +281,43 @@
         </div>
 
         <div class="skill-prompt-section">
+          <h3 class="recipe-section-title" style="margin-top:8px;">🧊 冷蔵庫の中身・初期設定（<span id="segAllCount">0</span>品目）</h3>
+          <p class="field-help" style="margin-bottom:8px;">
+            緑が<strong>「あり」</strong>、グレーが<strong>「なし」</strong>。連続タップでまとめて保存されます。
+          </p>
+          <div class="fridge-filter-row">
+            <div class="search-wrap" style="flex:1;">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="settingsFridgeSearchInput" class="text-input search-input" placeholder="全品目から検索" autocomplete="off" />
+            </div>
+            <div class="kind-pills" id="settingsFridgeTypeFilter">
+              <button type="button" class="kind-pill active" data-kind="all">全て</button>
+              <button type="button" class="kind-pill" data-kind="food">食材</button>
+              <button type="button" class="kind-pill" data-kind="seasoning">調味</button>
+            </div>
+          </div>
+          <div id="restockGrid" class="fridge-categories"></div>
+
+          <form id="addMasterForm" class="add-master-card">
+            <div class="add-master-title">＋ マスタにない定番食材・調味料を新規追加</div>
+            <div class="add-master-row">
+              <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
+              <select id="newMasterCategory" class="text-input select-cat">
+                <option value="肉・魚">肉・魚</option>
+                <option value="野菜・きのこ" selected>野菜・きのこ</option>
+                <option value="乳製品・卵">乳製品・卵</option>
+                <option value="豆腐・加工品">豆腐・加工品</option>
+                <option value="主食・乾物">主食・乾物</option>
+                <option value="調味料">調味料</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
+          </form>
+        </div>
+
+        <div class="skill-prompt-section">
           <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
-          <p class="field-help" style="text-align:right;margin-top:6px;">アプリバージョン: <strong>v21</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:6px;">アプリバージョン: <strong>v22</strong></p>
         </div>
 
         <div class="skill-prompt-section">
@@ -444,7 +483,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=21"></script>
+  <script src="./app.js?v=22"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
