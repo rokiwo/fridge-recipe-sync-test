@@ -78,65 +78,8 @@
   // ============================================================
   function buildDemoState() {
     const now = new Date().toISOString();
-    const rawMaster = [
-      ['ING001', '豚こま肉', '肉・魚', '豚こま,豚小間,豚肉'],
-      ['ING002', '豚バラ肉', '肉・魚', '豚バラ,豚ばら'],
-      ['ING004', '鶏もも肉', '肉・魚', '鶏もも,とりもも'],
-      ['ING007', '合いびき肉', '肉・魚', '合挽き肉,ひき肉'],
-      ['ING011', '鮭', '肉・魚', 'さけ,サーモン,塩鮭'],
-      ['ING013', 'ツナ缶', '肉・魚', 'ツナ,シーチキン'],
-      ['ING014', '玉ねぎ', '野菜・きのこ', 'たまねぎ,玉葱'],
-      ['ING015', 'にんじん', '野菜・きのこ', 'ニンジン,人参'],
-      ['ING016', 'じゃがいも', '野菜・きのこ', 'ジャガイモ'],
-      ['ING017', 'キャベツ', '野菜・きのこ', 'きゃべつ'],
-      ['ING019', 'もやし', '野菜・きのこ', 'モヤシ'],
-      ['ING020', 'ピーマン', '野菜・きのこ', 'ぴーまん'],
-      ['ING021', 'なす', '野菜・きのこ', 'ナス,茄子'],
-      ['ING025', '長ねぎ', '野菜・きのこ', 'ねぎ,ネギ'],
-      ['ING031', 'しめじ', '野菜・きのこ', 'シメジ,ぶなしめじ'],
-      ['ING035', '卵', '乳製品・卵', 'たまご,タマゴ,玉子'],
-      ['ING036', '牛乳', '乳製品・卵', 'ミルク'],
-      ['ING038', 'チーズ', '乳製品・卵', 'ピザ用チーズ,とろけるチーズ'],
-      ['ING040', '豆腐', '豆腐・加工品', '木綿豆腐,絹ごし豆腐,絹豆腐'],
-      ['ING042', '納豆', '豆腐・加工品', 'なっとう'],
-      ['ING043', 'ベーコン', '豆腐・加工品', 'ハーフベーコン'],
-      ['ING044', 'ウインナー', '豆腐・加工品', 'ソーセージ'],
-      ['ING047', '米', '主食・乾物', 'お米,ごはん,白米'],
-      ['ING049', 'うどん', '主食・乾物', '冷凍うどん'],
-      ['ING050', 'パスタ', '主食・乾物', 'スパゲッティ']
-    ];
-    const inStockIds = new Set(['ING001', 'ING014', 'ING015', 'ING017', 'ING019', 'ING035', 'ING040', 'ING047']);
-
-    const inventory = rawMaster.map(([id, name, category, aliases]) => ({
-      id,
-      name,
-      category,
-      aliases: aliases.split(','),
-      status: inStockIds.has(id) ? 'あり' : 'なし',
-      inStock: inStockIds.has(id),
-      updatedAt: now
-    }));
-
-    const tasks = [
-      {
-        id: 'demo-task-1',
-        title: '牛乳',
-        notes: 'デモ項目',
-        completed: false,
-        ingredientId: 'ING036',
-        standardName: '牛乳',
-        category: '乳製品・卵'
-      },
-      {
-        id: 'demo-task-2',
-        title: '長ねぎ',
-        notes: 'デモ項目',
-        completed: false,
-        ingredientId: 'ING025',
-        standardName: '長ねぎ',
-        category: '野菜・きのこ'
-      }
-    ];
+    const inventory = [];
+    const tasks = [];
 
     const recipes = [
       {
@@ -1393,7 +1336,7 @@
   function createRecipeGridCardElement(entry) {
     const { recipe, missing, bucket } = entry;
     const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
-    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : `食材不足${missing.length}`;
+    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : (missing.length > 0 ? `食材不足${missing.length}` : '');
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
     const info = resolveRecipePhotoInfo(recipe);
     const emoji = escapeHtml(recipe.emoji || '🍳');
@@ -1410,7 +1353,7 @@
     card.innerHTML = `
       <div class="grid-photo-wrap">
         ${imgHtml}
-        <span class="grid-badge-overlay ${kind}">${tagText}</span>
+        ${tagText ? `<span class="grid-badge-overlay ${kind}">${tagText}</span>` : ''}
         ${recipe.isFavorite ? '<span class="grid-fav-overlay" aria-label="お気に入り">❤️</span>' : ''}
       </div>
       <div class="grid-card-body">
