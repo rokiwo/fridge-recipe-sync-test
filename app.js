@@ -498,10 +498,11 @@
   // ============================================================
   function normalizeText(raw) {
     return String(raw || '')
+      .replace(/^\s*(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)\s*/g, '')
       .toLowerCase()
       .replace(/[\s\u3000]+/g, '')
       .replace(/[（(][^）)]*[）)]/g, '')
-      .replace(/[・、,／/!！?？「」『』【】]/g, '')
+      .replace(/[・、,／/!！?？「」『』【】\[\]]/g, '')
       .trim();
   }
 
@@ -1366,7 +1367,7 @@
   function createRecipeGridCardElement(entry) {
     const { recipe, missing, bucket } = entry;
     const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
-    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}`;
+    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : `食材不足${missing.length}`;
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
     const info = resolveRecipePhotoInfo(recipe);
     const emoji = escapeHtml(recipe.emoji || '🍳');
@@ -1400,7 +1401,7 @@
   function createRecipeCardElement(entry, activeTaskNorms) {
     const { recipe, missing, bucket } = entry;
     const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
-    const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}品`;
+    const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `食材不足${missing.length}品`;
     const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
     const fav = recipe.isFavorite ? ' ❤️' : '';
@@ -1788,10 +1789,13 @@
       const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
       const amount = typeof ing === 'string' ? '' : (ing && ing.amount) || '';
       const m = matchIngredient(name);
+      const isSeason = m && isSeasoningItem(m);
       const statusHtml = m
         ? m.inStock
           ? `<span class="ing-status in">あり</span>`
-          : `<button type="button" class="ing-status out" data-add-ing="${escapeHtml(m.name)}">＋買う</button>`
+          : isSeason
+            ? `<button type="button" class="ing-status season-out" data-add-ing="${escapeHtml(m.name)}" title="調味料（不足カウント対象外）">調味＋</button>`
+            : `<button type="button" class="ing-status out" data-add-ing="${escapeHtml(m.name)}">＋買う</button>`
         : '';
       return `
         <div class="cook-ing-row" data-ing-idx="${idx}">
