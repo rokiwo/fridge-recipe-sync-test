@@ -1353,6 +1353,20 @@
       });
       setSyncState('idle', '');
     } catch (err) {
+      // 古いGASデプロイが残っている場合は従来の個別 completeTask に自動フォールバック
+      if (/未対応の\s*POST\s*action/i.test(String(err && err.message || ''))) {
+        try {
+          for (const e of entries) {
+            await apiPost('completeTask', { taskId: e.taskId, title: e.title });
+          }
+          setSyncState('idle', '');
+          return;
+        } catch (err2) {
+          setSyncState('error', '買い物完了の保存エラー: ' + err2.message);
+          showToast('一部の完了保存に失敗しました。GASを再デプロイしてください');
+          return;
+        }
+      }
       setSyncState('error', '買い物完了の保存エラー: ' + err.message);
       showToast('一部の完了保存に失敗しました。更新ボタンで再同期してください');
     }
@@ -1689,7 +1703,7 @@
     const searchEl = document.getElementById('readySearchInput');
     const q = normalizeText(searchEl ? searchEl.value : '');
 
-    const categories = ['すべて', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
+    const categories = ['すべて', '❤️ お気に入り', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
     const extras = [...new Set(state.recipes.map(r => r.category).filter(c => c && !categories.includes(c)))];
     const allCats = categories.concat(extras);
     if (!allCats.includes(readyCategory)) readyCategory = 'すべて';
@@ -1710,7 +1724,11 @@
     }
 
     const filteredRecipes = state.recipes.filter(r => {
-      if (readyCategory !== 'すべて' && r.category !== readyCategory) return false;
+      if (readyCategory === '❤️ お気に入り') {
+        if (!r.isFavorite) return false;
+      } else if (readyCategory !== 'すべて' && r.category !== readyCategory) {
+        return false;
+      }
       if (!q) return true;
       const inTitle = normalizeText(r.title).includes(q);
       const inTags = (r.tags || []).some(t => normalizeText(t).includes(q));
@@ -1767,7 +1785,7 @@
     const metaEl = document.getElementById('catalogMeta');
     if (!catBar || !container || !metaEl) return;
 
-    const categories = ['すべて', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
+    const categories = ['すべて', '❤️ お気に入り', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
     const extras = [...new Set(state.recipes.map(r => r.category).filter(c => c && !categories.includes(c)))];
     const allCats = categories.concat(extras);
     if (!allCats.includes(catalogCategory)) catalogCategory = 'すべて';
@@ -1787,7 +1805,11 @@
 
     const q = normalizeText((document.getElementById('catalogSearchInput') || {}).value || '');
     const filtered = state.recipes.filter(r => {
-      if (catalogCategory !== 'すべて' && r.category !== catalogCategory) return false;
+      if (catalogCategory === '❤️ お気に入り') {
+        if (!r.isFavorite) return false;
+      } else if (catalogCategory !== 'すべて' && r.category !== catalogCategory) {
+        return false;
+      }
       if (!q) return true;
       const inTitle = normalizeText(r.title).includes(q);
       const inTags = (r.tags || []).some(t => normalizeText(t).includes(q));
@@ -2159,14 +2181,15 @@
       });
     }
 
-    // ✏️レシピ編集を開く
+    // ✏️レシピ編集を開く（history.back() の popstate 競合を避けるため直接切替）
     const detailEditBtn = document.getElementById('detailEditRecipeBtn');
     if (detailEditBtn) {
       detailEditBtn.addEventListener('click', () => {
         const latest = state.recipes.find(r => r.id === currentRecipe.id) || currentRecipe;
-        closeRecipeSheet();
+        document.getElementById('recipeSheetBackdrop').hidden = true;
+        activeRecipeId = null;
         if (typeof window.__openEditRecipeModal === 'function') {
-          window.__openEditRecipeModal(latest);
+          window.__openEditRecipeModal(latest, false);
         }
       });
     }
@@ -2359,6 +2382,8 @@
   }
 
   function openAiArrangeSheet() {
+    const titleEl = document.getElementById('aiSheetTitle');
+    if (titleEl) titleEl.textContent = '余り食材でGeminiアレンジ';
     const foodCount = state.inventory.filter(i => i.inStock && !isSeasoningItem(i)).length;
     const allCount = state.inventory.filter(i => i.inStock).length;
 
@@ -2443,7 +2468,7 @@
                 const idx = Number(btn.getAttribute('data-register-ai-idx'));
                 const s = list[idx];
                 if (!s) return;
-                closeAiArrangeSheet();
+                document.getElementById('aiSheetBackdrop').hidden = true;
                 if (typeof window.__openRegisterWithPrefill === 'function') {
                   const memoParts = [];
                   if (s.basedOnRecipe) memoParts.push('ベース: ' + s.basedOnRecipe);
@@ -2462,7 +2487,7 @@
                     ingredients: (s.usedIngredients || []).map(n => ({ name: n, amount: '適量' })),
                     steps: s.steps || [],
                     memo: memoParts.join('\n')
-                  });
+                  }, false);
                 }
               });
             });
@@ -2530,6 +2555,101 @@
     });
   }
 
+  function openReceiptReviewSheet(resp) {
+    const titleEl = document.getElementById('aiSheetTitle');
+    const bodyEl = document.getElementById('aiSheetBody');
+    if (titleEl) titleEl.textContent = '🧾 レシート確認・編集して登録';
+
+    const items = Array.isArray(resp.items) ? resp.items : [];
+    const cats = ['肉・魚', '野菜・きのこ', '乳製品・卵', '豆腐・加工品', '主食・乾物', '調味料'];
+
+    const renderRow = (it, idx) => `
+      <div class="receipt-review-row" data-row-idx="${idx}">
+        <input type="checkbox" class="rv-chk" checked />
+        <input type="text" class="text-input rv-name" value="${escapeHtml(it.name || '')}" placeholder="食材・調味料名" />
+        <select class="text-input rv-cat">
+          ${cats.map(c => `<option value="${c}"${c === (it.category || '野菜・きのこ') ? ' selected' : ''}>${c}</option>`).join('')}
+        </select>
+        <input type="hidden" class="rv-id" value="${escapeHtml(it.existingId || '')}" />
+        <input type="hidden" class="rv-raw" value="${escapeHtml(it.receiptText || '')}" />
+      </div>
+    `;
+
+    bodyEl.innerHTML = `
+      <p class="field-help" style="margin-bottom:8px;">
+        ${resp.storeName ? `<strong>${escapeHtml(resp.storeName)}</strong> のレシートから ` : ''}
+        <strong>${items.length}品</strong> を認識しました（不要品目 ${resp.excludedCount || 0}件を除外）。<br>
+        変な項目はチェックを外すか名前を直して<strong>「この内容で登録」</strong>を押してください。
+      </p>
+      <div id="receiptReviewList" class="receipt-review-list">
+        ${items.length > 0 ? items.map(renderRow).join('') : '<div class="empty-state">食材・調味料が見つかりませんでした。下から手動で追加できます。</div>'}
+      </div>
+      <button type="button" class="btn-secondary full" id="receiptAddRowBtn" style="margin:8px 0;min-height:36px;font-size:0.82rem;">＋ 品目を1行追加</button>
+      <button type="button" class="btn-primary full" id="receiptConfirmSubmitBtn">✅ チェックした品目を冷蔵庫へ登録</button>
+    `;
+
+    const listEl = document.getElementById('receiptReviewList');
+    document.getElementById('receiptAddRowBtn').addEventListener('click', () => {
+      const empty = listEl.querySelector('.empty-state');
+      if (empty) empty.remove();
+      const idx = listEl.querySelectorAll('.receipt-review-row').length;
+      listEl.insertAdjacentHTML('beforeend', renderRow({ name: '', category: '野菜・きのこ', existingId: '', receiptText: '' }, idx));
+    });
+
+    const submitBtn = document.getElementById('receiptConfirmSubmitBtn');
+    submitBtn.addEventListener('click', async () => {
+      const rows = [...listEl.querySelectorAll('.receipt-review-row')];
+      const selected = rows
+        .filter(r => r.querySelector('.rv-chk').checked)
+        .map(r => ({
+          existingId: r.querySelector('.rv-id').value.trim(),
+          name: r.querySelector('.rv-name').value.trim(),
+          category: r.querySelector('.rv-cat').value,
+          receiptText: r.querySelector('.rv-raw').value.trim()
+        }))
+        .filter(it => it.name);
+
+      if (selected.length === 0) {
+        showToast('登録する品目にチェックを入れてください');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = `${selected.length}品を登録中…`;
+      try {
+        const res = await apiPost('confirmReceiptItems', {
+          items: selected,
+          storeName: resp.storeName || '',
+          excludedCount: resp.excludedCount || 0
+        });
+        if (res.aiUsage) state.aiUsage = res.aiUsage;
+        if (Array.isArray(res.inventory)) state.inventory = res.inventory;
+        if (Array.isArray(res.completedTasks) && res.completedTasks.length > 0) {
+          const doneNorms = new Set(res.completedTasks.map(t => normalizeText(stripTaskActionSuffix(t))));
+          state.tasks.forEach(t => {
+            if (!t.completed && doneNorms.has(normalizeText(stripTaskActionSuffix(t.title)))) {
+              t.completed = true;
+              t.completedAt = new Date().toISOString();
+            }
+          });
+        }
+        saveCache();
+        renderAll();
+        closeAiArrangeSheet();
+        const doneInfo = (res.completedTasks && res.completedTasks.length) ? `／タスク完了:${res.completedTasks.length}件` : '';
+        showToast(`${selected.length}品を冷蔵庫「あり」に登録しました${doneInfo}`);
+      } catch (err) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '✅ チェックした品目を冷蔵庫へ登録';
+        showToast('登録エラー: ' + err.message);
+      }
+    });
+
+    document.getElementById('aiSheetBackdrop').hidden = false;
+    updateBodyScrollLock();
+    pushModalHistory('receiptReview');
+  }
+
   async function handleReceiptFileSelected(file) {
     if (!isLiveMode()) {
       showToast('レシートAI解析は⚙設定でGAS URLとGEMINI_API_KEYを連携すると動作します');
@@ -2540,44 +2660,26 @@
     showToast('レシートから定番食材を抽出しています…');
     try {
       const { base64, mimeType } = await compressImageToBase64(file);
-      const resp = await apiPost('scanReceipt', { imageBase64: base64, mimeType });
-      if (resp.aiUsage) state.aiUsage = resp.aiUsage;
-
-      if (Array.isArray(resp.inventory)) {
-        state.inventory = resp.inventory;
-      } else {
-        const now = new Date().toISOString();
-        (resp.matchedItems || []).forEach(m => {
-          const item = state.inventory.find(i => i.id === m.ingredientId);
-          if (item) {
-            item.inStock = true;
-            item.status = 'あり';
-            item.updatedAt = now;
-          }
-        });
+      const resp = await apiPost('scanReceipt', { imageBase64: base64, mimeType, dryRun: true });
+      if (resp.aiUsage) {
+        state.aiUsage = resp.aiUsage;
+        saveCache();
+        renderAiUsageStatus();
       }
-      if (Array.isArray(resp.completedTasks) && resp.completedTasks.length > 0) {
-        const doneNorms = new Set(resp.completedTasks.map(t => normalizeText(stripTaskActionSuffix(t))));
-        state.tasks.forEach(t => {
-          if (!t.completed && doneNorms.has(normalizeText(stripTaskActionSuffix(t.title)))) {
-            t.completed = true;
-            t.completedAt = new Date().toISOString();
-          }
-        });
-      }
-
-      saveCache();
-      renderAll();
       setSyncState('idle', '');
 
-      const matched = resp.matchedItems || [];
-      if (matched.length === 0) {
-        showToast(`食材・調味料は見つかりませんでした（除外 ${resp.excludedCount || 0}件）`);
-      } else {
-        const names = matched.map(m => m.name).join('・');
-        const doneInfo = (resp.completedTasks && resp.completedTasks.length) ? `／タスク完了:${resp.completedTasks.length}件` : '';
-        showToast(`「${names}」を登録${doneInfo}（除外 ${resp.excludedCount || 0}件）`);
+      // 新GAS（dryRun対応）なら確認・編集画面を表示
+      if (resp.dryRun) {
+        openReceiptReviewSheet(resp);
+        return;
       }
+
+      // 旧GAS互換フォールバック
+      if (Array.isArray(resp.inventory)) state.inventory = resp.inventory;
+      saveCache();
+      renderAll();
+      const matched = resp.matchedItems || [];
+      showToast(matched.length ? `「${matched.map(m => m.name).join('・')}」を登録しました` : '食材は見つかりませんでした');
     } catch (err) {
       setSyncState('error', 'レシート解析エラー: ' + err.message);
       showToast('レシート解析に失敗: ' + err.message);
@@ -3040,7 +3142,7 @@
       return { title: cleaned.slice(0, 60), category: '主菜', cookTime: '', ingredients: [], steps: [] };
     }
 
-    window.__openEditRecipeModal = (recipe) => {
+    window.__openEditRecipeModal = (recipe, shouldPushHistory = true) => {
       if (!recipe || !regBackdrop) return;
       fillRegisterFormFromParsed(recipe);
       const editIdEl = document.getElementById('regEditingRecipeId');
@@ -3052,17 +3154,17 @@
       switchRegisterTab('recipe');
       regBackdrop.hidden = false;
       updateBodyScrollLock();
-      pushModalHistory('register');
+      if (shouldPushHistory) pushModalHistory('register');
     };
 
-    window.__openRegisterWithPrefill = (prefill) => {
+    window.__openRegisterWithPrefill = (prefill, shouldPushHistory = true) => {
       if (!prefill || !regBackdrop) return;
       resetRegisterFormMode();
       fillRegisterFormFromParsed(prefill);
       switchRegisterTab('recipe');
       regBackdrop.hidden = false;
       updateBodyScrollLock();
-      pushModalHistory('register');
+      if (shouldPushHistory) pushModalHistory('register');
     };
 
     if (regForm) {

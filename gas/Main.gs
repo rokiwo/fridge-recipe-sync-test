@@ -252,49 +252,37 @@ function handlePostAction_(body) {
       masters
     );
 
-    const updates = [];
-    const matchedItems = [];
-    const createdNames = [];
-    const purchasedIds = [];
-    const purchasedNames = [];
+    // dryRun=true の場合は登録せず、確認・編集画面用に抽出結果だけ返す
+    if (body.dryRun === true) {
+      const previewItems = (extracted.items || [])
+        .filter(function (it) { return it && it.standardName; })
+        .map(function (it) {
+          const matchedMaster = (it.existingId && byId[it.existingId]) ? byId[it.existingId] : null;
+          return {
+            existingId: matchedMaster ? matchedMaster.id : '',
+            name: matchedMaster ? matchedMaster.name : String(it.standardName || '').trim(),
+            category: matchedMaster ? matchedMaster.category : (it.category || '野菜・きのこ'),
+            receiptText: String(it.receiptText || '').trim(),
+            isNew: !matchedMaster
+          };
+        });
+      return {
+        status: 'ok',
+        version: APP_VERSION,
+        dryRun: true,
+        aiUsage: getAiUsageStatus_(),
+        storeName: extracted.storeName,
+        items: previewItems,
+        excludedCount: extracted.excludedCount
+      };
+    }
 
-    (extracted.items || []).forEach(function (item) {
-      if (!item || !item.standardName) return;
-      if (item.existingId && byId[item.existingId]) {
-        const m = byId[item.existingId];
-        updates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
-        matchedItems.push({ ingredientId: m.id, name: m.name, category: m.category, receiptText: item.receiptText || '' });
-        purchasedIds.push(m.id);
-        purchasedNames.push(m.name);
-        if (item.receiptText) appendAliasIfNeeded_(m.id, item.receiptText);
-      } else {
-        const addedRes = addMasterItem_(item.standardName, item.category || '野菜・きのこ', '', true);
-        if (addedRes && addedRes.item) {
-          const it = addedRes.item;
-          if (addedRes.added) createdNames.push(it.name);
-          else updates.push({ ingredientId: it.id, status: STOCK_STATUS.IN_STOCK });
-          matchedItems.push({ ingredientId: it.id, name: it.name, category: it.category, receiptText: item.receiptText || '' });
-          purchasedIds.push(it.id);
-          purchasedNames.push(it.name);
-        }
-      }
-    });
+    return commitReceiptItems_(extracted.items || [], extracted.storeName, extracted.excludedCount);
+  }
 
-    const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
-    const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
-
-    return {
-      status: 'ok',
-      version: APP_VERSION,
-      aiUsage: getAiUsageStatus_(),
-      storeName: extracted.storeName,
-      matchedItems: matchedItems,
-      createdNames: createdNames,
-      completedTasks: completedTasks,
-      excludedCount: extracted.excludedCount,
-      updatedCount: stockRes.updated.length + createdNames.length,
-      inventory: getInventoryJoined_()
-    };
+  // 8b. レシート確認・編集後の確定登録（ユーザーが選んだ品目だけ登録＋タスク自動完了）
+  if (action === 'confirmReceiptItems') {
+    return commitReceiptItems_(body.items || [], body.storeName || '', Number(body.excludedCount || 0));
   }
 
   // 9. 今晩のおすすめ3案（冷蔵庫在庫 × レシピ集の好み学習 ＋ 代用食材提案）
@@ -413,6 +401,62 @@ function handlePostAction_(body) {
   }
 
   throw new Error('未対応の POST action です: ' + action);
+}
+
+/**
+ * レシート確定登録ヘルパー（scanReceipt / confirmReceiptItems 共用）
+ */
+function commitReceiptItems_(rawItems, storeName, excludedCount) {
+  const masters = getMasterItems_();
+  const byId = {};
+  masters.forEach(function (m) { byId[m.id] = m; });
+
+  const updates = [];
+  const matchedItems = [];
+  const createdNames = [];
+  const purchasedIds = [];
+  const purchasedNames = [];
+
+  (Array.isArray(rawItems) ? rawItems : []).forEach(function (item) {
+    if (!item) return;
+    const itemName = String(item.name || item.standardName || '').trim();
+    if (!itemName) return;
+
+    if (item.existingId && byId[item.existingId] && normalizeText_(byId[item.existingId].name) === normalizeText_(itemName)) {
+      const m = byId[item.existingId];
+      updates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
+      matchedItems.push({ ingredientId: m.id, name: m.name, category: m.category, receiptText: item.receiptText || '' });
+      purchasedIds.push(m.id);
+      purchasedNames.push(m.name);
+      if (item.receiptText) appendAliasIfNeeded_(m.id, item.receiptText);
+    } else {
+      const addedRes = addMasterItem_(itemName, item.category || '野菜・きのこ', item.receiptText || '', true);
+      if (addedRes && addedRes.item) {
+        const it = addedRes.item;
+        if (addedRes.added) createdNames.push(it.name);
+        else updates.push({ ingredientId: it.id, status: STOCK_STATUS.IN_STOCK });
+        matchedItems.push({ ingredientId: it.id, name: it.name, category: it.category, receiptText: item.receiptText || '' });
+        purchasedIds.push(it.id);
+        purchasedNames.push(it.name);
+      }
+    }
+  });
+
+  const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
+  const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
+
+  return {
+    status: 'ok',
+    version: APP_VERSION,
+    aiUsage: getAiUsageStatus_(),
+    storeName: storeName || '',
+    matchedItems: matchedItems,
+    createdNames: createdNames,
+    completedTasks: completedTasks,
+    excludedCount: Number(excludedCount || 0),
+    updatedCount: stockRes.updated.length + createdNames.length,
+    inventory: getInventoryJoined_()
+  };
 }
 
 // ============================================================
