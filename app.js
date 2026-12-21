@@ -13,6 +13,33 @@
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
   const DEFAULT_PASSCODE = 'fridge2026';
 
+  const GEMINI_ARRANGE_SKILL_PROMPT = [
+    'あなたは我が家専属の「余り食材アレンジ＆レシピ相談シェフ」です。',
+    'Googleドライブの共有フォルダ「レシピ集」にある過去レシピの★評価・お気に入り・感想メモから家族の好みを踏まえて提案してください。',
+    '',
+    '【基本ルール】',
+    '1. ユーザーから渡される「いま冷蔵庫にある食材（＋家にある基本調味料）」だけを使い、原則【買い足し不要】で作れる案を優先する。',
+    '2. 忙しい平日でも15〜20分程度で作れる実用的なレシピを【3案】提案する（主菜・副菜・丼や麺などバリエーションを出す）。',
+    '3. 各案は以下の形式で読みやすく出力する：',
+    '   - 料理名（絵文字付き）＋目安時間',
+    '   - 使う食材（余り食材を優先して消化できるよう太字や箇条書き）',
+    '   - 簡単手順（3〜4ステップ）',
+    '   - 家族の好みに合わせたアレンジポイント',
+    '4. ユーザーが「これ登録して」「レシピ帳用に出して」と言ったら、元の「おいしかったレシピ帳」にそのまま貼れる以下のJSONコードブロックのみを出力する：',
+    '```json',
+    '{',
+    '  "title": "料理名",',
+    '  "emoji": "🍳",',
+    '  "category": "主菜",',
+    '  "cookTime": "15分",',
+    '  "servings": "2人分",',
+    '  "ingredients": [{ "name": "食材名", "amount": "分量" }],',
+    '  "steps": ["手順1", "手順2"],',
+    '  "memo": "家族の好みメモ・アレンジポイント"',
+    '}',
+    '```'
+  ].join('\n');
+
   const CATEGORY_ORDER = [
     '肉・魚',
     '野菜・きのこ',
@@ -502,7 +529,7 @@
   function stripTaskActionSuffix(rawTitle) {
     return String(rawTitle || '')
       .trim()
-      .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて)$/i, '')
+      .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて|買った|かった|購入済み|買ったよ)$/i, '')
       .trim();
   }
 
@@ -805,6 +832,7 @@
     const parts = splitVoiceItems(transcript);
     const matchedIds = [];
     const matchedNames = [];
+    const completedTaskNames = [];
     const unmatched = [];
 
     parts.forEach(p => {
@@ -814,31 +842,72 @@
           matchedIds.push(m.id);
           matchedNames.push(m.name);
         }
+        // 買い物リスト（未完了タスク）に同じ定番食材があれば自動で完了にする
+        const normName = normalizeText(m.name);
+        const matchingTask = state.tasks.find(t =>
+          !t.completed && (
+            t.ingredientId === m.id ||
+            normalizeText(stripTaskActionSuffix(t.title)) === normName
+          )
+        );
+        if (matchingTask) {
+          completedTaskNames.push(matchingTask.title);
+          completeShoppingTask(matchingTask.id);
+        }
       } else {
         unmatched.push(p);
       }
     });
 
-    if (matchedIds.length === 0) {
-      showToast(`「${transcript}」はマスタに一致しませんでした（下の新規登録から追加できます）`);
+    if (matchedIds.length === 0 && unmatched.length === 0) {
+      showToast('音声を認識できませんでした');
       return;
     }
 
-    const now = new Date().toISOString();
-    matchedIds.forEach(id => {
-      const item = state.inventory.find(i => i.id === id);
-      if (item) {
-        item.inStock = true;
-        item.status = 'あり';
-        item.updatedAt = now;
-        openFridgeCats.add(item.category);
-        queueStockUpdate(item.id, 'あり');
-      }
-    });
-    saveCache();
-    renderAll();
-    const extra = unmatched.length > 0 ? `（未登録: ${unmatched.join('・')}）` : '';
-    showToast(`音声で「${matchedNames.join('・')}」を「あり」に登録${extra}`);
+    if (matchedIds.length > 0) {
+      const now = new Date().toISOString();
+      matchedIds.forEach(id => {
+        const item = state.inventory.find(i => i.id === id);
+        if (item) {
+          item.inStock = true;
+          item.status = 'あり';
+          item.updatedAt = now;
+          openFridgeCats.add(item.category);
+          queueStockUpdate(item.id, 'あり');
+        }
+      });
+      saveCache();
+      renderAll();
+    }
+
+    const doneText = completedTaskNames.length > 0 ? `（タスク完了: ${completedTaskNames.join('・')}）` : '';
+    if (matchedIds.length === 0 && unmatched.length > 0) {
+      const firstUnmatched = unmatched[0];
+      showToast(
+        `未登録: 「${unmatched.join('・')}」`,
+        null,
+        {
+          label: 'マスタに追加',
+          onClick: () => {
+            unmatched.forEach(u => handleAddMasterItem(u, '野菜・きのこ'));
+          }
+        }
+      );
+      if (firstUnmatched) return;
+    } else if (unmatched.length > 0) {
+      showToast(
+        `「${matchedNames.join('・')}」をありに登録${doneText}／未登録: ${unmatched.join('・')}`,
+        null,
+        {
+          label: '未登録も追加',
+          onClick: () => {
+            unmatched.forEach(u => handleAddMasterItem(u, '野菜・きのこ'));
+          }
+        }
+      );
+    } else {
+      showToast(`音声で「${matchedNames.join('・')}」を「あり」に登録${doneText}`);
+    }
   }
 
   async function handleAddMasterItem(name, category) {
@@ -1494,6 +1563,8 @@
   function openSettingsSheet() {
     document.getElementById('settingApiUrl').value = settings.apiUrl;
     document.getElementById('settingPasscode').value = settings.passcode;
+    const skillEl = document.getElementById('geminiSkillPromptText');
+    if (skillEl) skillEl.value = GEMINI_ARRANGE_SKILL_PROMPT;
     document.getElementById('settingsBackdrop').hidden = false;
   }
 
@@ -1501,75 +1572,77 @@
     document.getElementById('settingsBackdrop').hidden = true;
   }
 
+  function buildArrangePromptText(includeSeasonings, extraHint) {
+    const targetItems = state.inventory.filter(i => i.inStock && (includeSeasonings || !isSeasoningItem(i)));
+    const names = targetItems.map(i => i.name);
+    if (names.length === 0) {
+      return '冷蔵庫に「あり」の食材がまだ登録されていません。まずは冷蔵庫タブから食材を追加してください。';
+    }
+    return [
+      `いま冷蔵庫にある食材（${names.join('、')}）だけを使って、買い足し不要ですぐ作れるレシピを3案提案してください。`,
+      extraHint ? `希望・条件：${extraHint}` : '※15〜20分で作れる平日向けの時短メニューを優先してください。'
+    ].join('\n');
+  }
+
   function openAiArrangeSheet() {
-    const inStockNames = state.inventory.filter(i => i.inStock).map(i => i.name);
-    const prompt = inStockNames.length > 0
-      ? `いま冷蔵庫にある食材（${inStockNames.join('、')}）だけを使って、15〜20分で作れる夕飯レシピを3案提案してください。買い足し不要を優先し、使う食材・簡単な手順・味付けのポイントを簡潔に教えてください。`
-      : '冷蔵庫に「あり」の定番食材がまだ登録されていません。まずは冷蔵庫タブから食材を追加してください。';
+    const foodCount = state.inventory.filter(i => i.inStock && !isSeasoningItem(i)).length;
+    const allCount = state.inventory.filter(i => i.inStock).length;
 
     const bodyEl = document.getElementById('aiSheetBody');
     bodyEl.innerHTML = `
-      <p class="field-help">
-        いま冷蔵庫「あり」の <strong>${inStockNames.length}品</strong> を前提に、買い足し不要のアレンジ案を提案します。
+      <p class="field-help" style="margin-bottom:8px;">
+        いま冷蔵庫「あり」の食材（食材 <strong>${foodCount}品</strong> / 調味料込み <strong>${allCount}品</strong>）でプロンプトを作り、<strong>Gemini アプリを開いてスキルでアレンジ</strong>します。
       </p>
-      ${isLiveMode() && inStockNames.length > 0
-        ? `<button type="button" class="btn-primary full" id="runGeminiArrangeBtn" style="margin:8px 0">✨ Geminiで3案を生成する</button>`
-        : `<p class="field-help" style="color:#d97706;">※GAS接続（⚙設定）＋ GEMINI_API_KEY 設定でアプリ内自動生成が使えます。</p>`}
-      <div id="aiResultContainer" style="margin:10px 0;"></div>
-      <details style="margin-top:10px;">
-        <summary style="font-size:0.8rem;color:#78716c;cursor:pointer;">普段のGeminiアプリ用プロンプトを表示／コピー</summary>
-        <textarea class="ai-prompt-box" id="aiPromptText" readonly>${escapeHtml(prompt)}</textarea>
-        <button type="button" class="btn-secondary full" id="copyAiPromptBtn">📋 プロンプトをコピー</button>
-      </details>
+      <label class="cooked-check-item" style="margin-bottom:8px;font-size:0.82rem;">
+        <input type="checkbox" id="aiIncludeSeasoningsChk" />
+        <span>調味料もプロンプトに含める</span>
+      </label>
+      <label class="field-label" style="margin-bottom:8px;">
+        ひとこと希望（任意）
+        <input type="text" id="aiHintInput" class="text-input" placeholder="例：さっぱり系、子ども向け、お弁当にも" />
+      </label>
+      <textarea class="ai-prompt-box" id="aiPromptText"></textarea>
+      <div class="settings-actions">
+        <button type="button" class="btn-primary full" id="copyAndOpenGeminiBtn">📋 コピーしてGeminiを開く</button>
+        <button type="button" class="btn-secondary full" id="copyAiPromptBtn">プロンプトだけコピー</button>
+      </div>
+      <p class="field-help" style="margin-top:8px;">
+        ※スキル未登録の方は、右上 <strong>⚙設定</strong> の「Gemini用 アレンジスキルプロンプト」を先に Gemini の Gem / スキルへ貼り付けておくと好み学習付きで動きます。
+      </p>
     `;
 
-    const runBtn = document.getElementById('runGeminiArrangeBtn');
-    if (runBtn) {
-      runBtn.addEventListener('click', async () => {
-        runBtn.disabled = true;
-        runBtn.textContent = '生成中…';
-        const resWrap = document.getElementById('aiResultContainer');
-        resWrap.innerHTML = '';
-        try {
-          const resp = await apiPost('arrangeRecipes', {});
-          const list = (resp.result && resp.result.suggestions) || [];
-          if (list.length === 0) {
-            resWrap.innerHTML = `<div class="empty-state">提案が返りませんでした。もう一度お試しください。</div>`;
-          } else {
-            resWrap.innerHTML = list.map(s => `
-              <div class="recipe-card" style="cursor:default;margin-bottom:8px;">
-                <div class="recipe-card-top">
-                  <h4 class="recipe-card-title">✨ ${escapeHtml(s.title)}</h4>
-                  <span class="status-tag ready">${escapeHtml(s.cookTime || '15分')}</span>
-                </div>
-                <div class="recipe-meta">使う食材: ${escapeHtml((s.usedIngredients || []).join('・'))}</div>
-                <ol style="margin:6px 0 4px;padding-left:18px;font-size:0.82rem;">
-                  ${(s.steps || []).map(st => `<li>${escapeHtml(st)}</li>`).join('')}
-                </ol>
-                ${s.point ? `<div style="font-size:0.78rem;color:#9a3412;">💡 ${escapeHtml(s.point)}</div>` : ''}
-              </div>
-            `).join('');
-          }
-        } catch (err) {
-          resWrap.innerHTML = `<div class="empty-state" style="color:#dc2626;">生成エラー: ${escapeHtml(err.message)}</div>`;
-        } finally {
-          runBtn.disabled = false;
-          runBtn.textContent = '✨ もう一度Geminiで3案生成';
-        }
-      });
-    }
+    const incChk = document.getElementById('aiIncludeSeasoningsChk');
+    const hintInput = document.getElementById('aiHintInput');
+    const promptTa = document.getElementById('aiPromptText');
+
+    const refreshPrompt = () => {
+      promptTa.value = buildArrangePromptText(incChk.checked, hintInput.value.trim());
+    };
+    refreshPrompt();
+    incChk.addEventListener('change', refreshPrompt);
+    hintInput.addEventListener('input', refreshPrompt);
+
+    const copyText = async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        promptTa.select();
+        return document.execCommand('copy');
+      }
+    };
+
+    document.getElementById('copyAndOpenGeminiBtn').addEventListener('click', async () => {
+      await copyText(promptTa.value);
+      showToast('コピーしました！Geminiを開きます');
+      window.open('https://gemini.google.com/app', '_blank', 'noopener');
+    });
 
     document.getElementById('copyAiPromptBtn').addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(prompt);
-        showToast('プロンプトをコピーしました');
-      } catch {
-        const ta = document.getElementById('aiPromptText');
-        ta.select();
-        document.execCommand('copy');
-        showToast('プロンプトをコピーしました');
-      }
+      await copyText(promptTa.value);
+      showToast('プロンプトをコピーしました');
     });
+
     document.getElementById('aiSheetBackdrop').hidden = false;
   }
 
@@ -1706,6 +1779,23 @@
       renderAll();
       showToast('デモデータに切り替えました');
     });
+
+    const copyGeminiSkillBtn = document.getElementById('copyGeminiSkillBtn');
+    if (copyGeminiSkillBtn) {
+      copyGeminiSkillBtn.addEventListener('click', async () => {
+        const ta = document.getElementById('geminiSkillPromptText');
+        try {
+          await navigator.clipboard.writeText(GEMINI_ARRANGE_SKILL_PROMPT);
+          showToast('Gemini用アレンジスキルプロンプトをコピーしました');
+        } catch {
+          if (ta) {
+            ta.select();
+            document.execCommand('copy');
+          }
+          showToast('Gemini用アレンジスキルプロンプトをコピーしました');
+        }
+      });
+    }
 
     document.getElementById('closeRecipeSheetBtn').addEventListener('click', closeRecipeSheet);
     document.getElementById('recipeSheetBackdrop').addEventListener('click', e => {
