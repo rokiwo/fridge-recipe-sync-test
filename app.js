@@ -211,13 +211,24 @@
   // ============================================================
   // アプリ状態
   // ============================================================
+  const CATEGORY_ICONS = {
+    '肉・魚': '🥩',
+    '野菜・きのこ': '🥬',
+    '乳製品・卵': '🥚',
+    '豆腐・加工品': '🧈',
+    '主食・乾物': '🍚',
+    '調味料': '🧂',
+    '調味料・その他': '🧂'
+  };
+
   let settings = loadSettings();
   let state = loadCache() || buildDemoState();
-  let currentTab = 'recipes';
+  let currentTab = 'catalog';
   let catalogCategory = 'すべて';
+  let fridgeViewMode = 'instock'; // 'instock' | 'edit'
   let fridgeKindFilter = 'all'; // 'all' | 'food' | 'seasoning'
-  const openFridgeCats = new Set(['肉・魚', '野菜・きのこ', '乳製品・卵', '豆腐・加工品', '主食・乾物']);
-  const openRestockCats = new Set();
+  const openFridgeCats = new Set(); // 初期は全カテゴリ閉じた状態
+  const openRestockCats = new Set(); // 初期は全カテゴリ閉じた状態
   const pendingStockUpdates = new Map(); // { ingredientId -> { ingredientId, status, updatedAt } }
   let batchTimer = null;
   let isFlushingBatch = false;
@@ -1220,11 +1231,18 @@
     const inStockCount = state.inventory.filter(i => i.inStock).length;
     const activeTaskCount = state.tasks.filter(t => !t.completed).length;
     const catalogCount = state.recipes.length;
+    const readyCount = state.recipes.map(evaluateRecipe).filter(e => e.bucket === 'ready').length;
 
     const cBadge = document.getElementById('navCatalogCount');
     if (cBadge) {
       cBadge.textContent = String(catalogCount);
       cBadge.hidden = catalogCount === 0;
+    }
+
+    const rBadge = document.getElementById('navReadyCount');
+    if (rBadge) {
+      rBadge.textContent = String(readyCount);
+      rBadge.hidden = readyCount === 0;
     }
 
     const fBadge = document.getElementById('navFridgeCount');
@@ -1234,6 +1252,45 @@
     const sBadge = document.getElementById('navShoppingCount');
     sBadge.textContent = String(activeTaskCount);
     sBadge.hidden = activeTaskCount === 0;
+
+    const segIn = document.getElementById('segInStockCount');
+    if (segIn) segIn.textContent = String(inStockCount);
+    const segAll = document.getElementById('segAllCount');
+    if (segAll) segAll.textContent = String(state.inventory.length);
+  }
+
+  function createRecipeGridCardElement(entry) {
+    const { recipe, missing, bucket } = entry;
+    const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
+    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}`;
+    const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
+    const info = resolveRecipePhotoInfo(recipe);
+    const emoji = escapeHtml(recipe.emoji || '🍳');
+
+    const imgHtml = info.src
+      ? `<img src="${escapeHtml(info.src)}" alt="${escapeHtml(recipe.title)}" loading="lazy" />`
+      : info.gasFileId
+        ? `<img data-gas-photo-id="${escapeHtml(info.gasFileId)}" data-emoji="${emoji}" alt="${escapeHtml(recipe.title)}" style="display:none;" /><span class="photo-fallback">${emoji}</span>`
+        : `<span>${emoji}</span>`;
+
+    const card = document.createElement('article');
+    card.className = 'recipe-grid-card';
+    card.addEventListener('click', () => openRecipeSheet(recipe));
+    card.innerHTML = `
+      <div class="grid-photo-wrap">
+        ${imgHtml}
+        <span class="grid-badge-overlay ${kind}">${tagText}</span>
+        ${recipe.isFavorite ? '<span class="grid-fav-overlay" aria-label="お気に入り">❤️</span>' : ''}
+      </div>
+      <div class="grid-card-body">
+        <h4 class="grid-card-title">${escapeHtml(recipe.title)}</h4>
+        <div class="grid-card-sub">
+          <span>${escapeHtml(recipe.cookTime || recipe.category || '')}</span>
+          ${stars ? `<span class="recipe-stars">${stars}</span>` : ''}
+        </div>
+      </div>
+    `;
+    return card;
   }
 
   function createRecipeCardElement(entry, activeTaskNorms) {
@@ -1372,69 +1429,105 @@
       return;
     }
 
-    const activeTaskNorms = getActiveTaskNorms();
     filtered
       .map(evaluateRecipe)
-      .forEach(entry => container.appendChild(createRecipeCardElement(entry, activeTaskNorms)));
+      .forEach(entry => container.appendChild(createRecipeGridCardElement(entry)));
     setTimeout(hydrateVisiblePhotos, 50);
   }
 
   function renderFridgeTab() {
-    const container = document.getElementById('fridgeChipsContainer');
-    container.innerHTML = '';
+    const inStockPanel = document.getElementById('fridgeInStockPanel');
+    const editPanel = document.getElementById('fridgeEditPanel');
+    const hintEl = document.getElementById('fridgeModeHint');
 
-    document.querySelectorAll('#fridgeTypeFilter .cat-filter-chip').forEach(btn => {
+    document.querySelectorAll('.segment-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.mode === fridgeViewMode);
+    });
+    if (inStockPanel) inStockPanel.hidden = fridgeViewMode !== 'instock';
+    if (editPanel) editPanel.hidden = fridgeViewMode !== 'edit';
+    if (hintEl) {
+      hintEl.innerHTML = fridgeViewMode === 'instock'
+        ? 'カテゴリを開いて<strong>1タップで「なし」＆買い物リストへ追加</strong>できます。'
+        : '緑が<strong>「あり」</strong>、グレーが<strong>「なし」</strong>。連続タップでまとめて保存されます。';
+    }
+
+    document.querySelectorAll('#fridgeTypeFilter .kind-pill').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.kind === fridgeKindFilter);
     });
 
-    const inStockItems = state.inventory.filter(i => i.inStock && matchesFridgeKindFilter(i));
-    if (inStockItems.length === 0) {
-      const kindLabel = fridgeKindFilter === 'food' ? '食材' : fridgeKindFilter === 'seasoning' ? '調味料' : '定番食材・調味料';
-      container.innerHTML = `<div class="empty-state">「あり」の${kindLabel}がありません。<br>上の「🎤 音声で一括登録」または下の「定番食材・調味料を『あり』に戻す」から追加できます。</div>`;
+    const searchEl = document.getElementById('fridgeSearchInput');
+    const q = normalizeText(searchEl ? searchEl.value : '');
+
+    if (fridgeViewMode === 'instock') {
+      renderFridgeInStockList(q);
     } else {
-      const grouped = new Map();
-      inStockItems.forEach(item => {
-        if (!grouped.has(item.category)) grouped.set(item.category, []);
-        grouped.get(item.category).push(item);
-      });
-
-      const cats = CATEGORY_ORDER.filter(c => grouped.has(c))
-        .concat([...grouped.keys()].filter(c => !CATEGORY_ORDER.includes(c)));
-
-      cats.forEach(cat => {
-        const items = grouped.get(cat);
-        const acc = document.createElement('details');
-        acc.className = 'fridge-accordion';
-        acc.open = openFridgeCats.has(cat);
-        acc.addEventListener('toggle', () => {
-          if (acc.open) openFridgeCats.add(cat);
-          else openFridgeCats.delete(cat);
-        });
-
-        const summary = document.createElement('summary');
-        summary.innerHTML = `<span>${escapeHtml(cat)}</span><span class="acc-meta"><span>${items.length}品</span><span class="acc-arrow">▾</span></span>`;
-        acc.appendChild(summary);
-
-        const grid = document.createElement('div');
-        grid.className = 'chip-grid';
-        items.forEach(item => {
-          const chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = 'fridge-chip';
-          chip.innerHTML = `<span>${escapeHtml(item.name)}</span><span class="chip-x">✕</span>`;
-          chip.addEventListener('click', () => markOutOfStockWithAutoTask(item.id));
-          grid.appendChild(chip);
-        });
-        acc.appendChild(grid);
-        container.appendChild(acc);
-      });
+      renderRestockGrid(q);
     }
-
-    renderRestockGrid();
   }
 
-  function renderRestockGrid() {
-    const q = normalizeText(document.getElementById('restockSearch').value);
+  function renderFridgeInStockList(q) {
+    const container = document.getElementById('fridgeChipsContainer');
+    container.innerHTML = '';
+
+    const inStockItems = state.inventory.filter(i => {
+      if (!i.inStock || !matchesFridgeKindFilter(i)) return false;
+      if (!q) return true;
+      return normalizeText(i.name).includes(q) || (i.aliases || []).some(a => normalizeText(a).includes(q));
+    });
+
+    if (inStockItems.length === 0) {
+      const kindLabel = fridgeKindFilter === 'food' ? '食材' : fridgeKindFilter === 'seasoning' ? '調味料' : '定番食材・調味料';
+      container.innerHTML = `<div class="empty-state">${q ? '検索条件に一致する「あり」食材はありません。' : `「あり」の${kindLabel}がありません。`}<br>上の「追加・編集」または「🎤 音声登録」から追加できます。</div>`;
+      return;
+    }
+
+    const grouped = new Map();
+    inStockItems.forEach(item => {
+      if (!grouped.has(item.category)) grouped.set(item.category, []);
+      grouped.get(item.category).push(item);
+    });
+
+    const cats = CATEGORY_ORDER.filter(c => grouped.has(c))
+      .concat([...grouped.keys()].filter(c => !CATEGORY_ORDER.includes(c)));
+
+    cats.forEach(cat => {
+      const items = grouped.get(cat);
+      const acc = document.createElement('details');
+      acc.className = 'fridge-accordion';
+      acc.open = Boolean(q) || openFridgeCats.has(cat);
+      acc.addEventListener('toggle', () => {
+        if (!q) {
+          if (acc.open) openFridgeCats.add(cat);
+          else openFridgeCats.delete(cat);
+        }
+      });
+
+      const icon = CATEGORY_ICONS[cat] || '📦';
+      const summary = document.createElement('summary');
+      summary.innerHTML = `
+        <span class="acc-title-left"><span>${icon}</span><span>${escapeHtml(cat)}</span></span>
+        <span class="acc-meta"><span class="acc-pill">${items.length}品</span><span class="acc-arrow">▾</span></span>
+      `;
+      acc.appendChild(summary);
+
+      const grid = document.createElement('div');
+      grid.className = 'chip-grid';
+      items.forEach(item => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'fridge-chip';
+        chip.innerHTML = `<span>${escapeHtml(item.name)}</span><span class="chip-x">✕</span>`;
+        chip.addEventListener('click', () => markOutOfStockWithAutoTask(item.id));
+        grid.appendChild(chip);
+      });
+      acc.appendChild(grid);
+      container.appendChild(acc);
+    });
+  }
+
+  function renderRestockGrid(qArg) {
+    const searchEl = document.getElementById('fridgeSearchInput');
+    const q = typeof qArg === 'string' ? qArg : normalizeText(searchEl ? searchEl.value : '');
     const container = document.getElementById('restockGrid');
     container.innerHTML = '';
 
@@ -1445,7 +1538,7 @@
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="empty-state" style="padding:14px;">該当なし。下の新規登録フォームから追加できます。</div>`;
+      container.innerHTML = `<div class="empty-state" style="padding:16px;">該当なし。下のフォームから新規追加できます。</div>`;
       return;
     }
 
@@ -1462,7 +1555,7 @@
       const items = grouped.get(cat);
       const inCount = items.filter(i => i.inStock).length;
       const acc = document.createElement('details');
-      acc.className = 'restock-sub-acc';
+      acc.className = 'fridge-accordion';
       acc.open = Boolean(q) || openRestockCats.has(cat);
       acc.addEventListener('toggle', () => {
         if (!q) {
@@ -1471,8 +1564,12 @@
         }
       });
 
+      const icon = CATEGORY_ICONS[cat] || '📦';
       const summary = document.createElement('summary');
-      summary.innerHTML = `<span>${escapeHtml(cat)}</span><span style="color:#78716c;">あり ${inCount}/${items.length}</span>`;
+      summary.innerHTML = `
+        <span class="acc-title-left"><span>${icon}</span><span>${escapeHtml(cat)}</span></span>
+        <span class="acc-meta"><span class="acc-pill ${inCount === 0 ? 'muted' : ''}">あり ${inCount}/${items.length}</span><span class="acc-arrow">▾</span></span>
+      `;
       acc.appendChild(summary);
 
       const grid = document.createElement('div');
@@ -1553,18 +1650,41 @@
     document.getElementById('sheetRecipeTitle').textContent = `${recipe.emoji || '🍳'} ${recipe.title}`;
 
     const body = document.getElementById('sheetRecipeBody');
-    const ingListHtml = (recipe.ingredients || []).map(ing => {
+    const footer = document.getElementById('sheetRecipeFooter');
+
+    const ingListHtml = (recipe.ingredients || []).map((ing, idx) => {
       const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
       const amount = typeof ing === 'string' ? '' : (ing && ing.amount) || '';
       const m = matchIngredient(name);
       const statusHtml = m
-        ? `<span class="ing-status ${m.inStock ? 'in' : 'out'}">${m.inStock ? 'あり' : 'なし'}</span>`
+        ? m.inStock
+          ? `<span class="ing-status in">あり</span>`
+          : `<button type="button" class="ing-status out" data-add-ing="${escapeHtml(m.name)}">＋買う</button>`
         : '';
-      return `<div class="ing-row"><span>${escapeHtml(name)} <small style="color:#78716c">${escapeHtml(amount)}</small></span>${statusHtml}</div>`;
+      return `
+        <div class="cook-ing-row" data-ing-idx="${idx}">
+          <div class="cook-ing-left">
+            <span class="cook-ing-dot">✓</span>
+            <span>${escapeHtml(name)}</span>
+          </div>
+          <div class="cook-ing-right">
+            <span class="ing-amount">${escapeHtml(amount)}</span>
+            ${statusHtml}
+          </div>
+        </div>
+      `;
     }).join('');
 
     const stepsHtml = (recipe.steps || []).length > 0
-      ? `<h3 class="recipe-section-title">作り方</h3><ol style="margin:6px 0 0;padding-left:18px;font-size:0.88rem;">${recipe.steps.map(s => `<li style="margin-bottom:5px">${escapeHtml(s)}</li>`).join('')}</ol>`
+      ? `<h3 class="recipe-section-title">👩‍🍳 作り方（タップで進行チェック）</h3>
+         <div class="cook-steps-list">
+           ${recipe.steps.map((s, idx) => `
+             <div class="cook-step-card" data-step-idx="${idx}">
+               <span class="cook-step-num">${idx + 1}</span>
+               <div>${escapeHtml(s)}</div>
+             </div>
+           `).join('')}
+         </div>`
       : '';
 
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
@@ -1576,32 +1696,61 @@
     body.innerHTML = `
       ${renderPhotoBoxHtml(recipe, 'recipe-hero')}
       <div class="recipe-meta" style="margin-bottom:4px">${escapeHtml([recipe.category, recipe.cookTime, recipe.servings].filter(Boolean).join(' ・ '))}${fav}</div>
-      ${stars ? `<div class="recipe-stars" style="font-size:0.9rem;margin-bottom:8px;">${stars}</div>` : ''}
+      ${stars ? `<div class="recipe-stars" style="font-size:0.92rem;margin-bottom:8px;">${stars}</div>` : ''}
       ${memoHtml}
-      <div>${ingListHtml}</div>
+      <h3 class="recipe-section-title" style="margin-top:8px;">🧺 材料（タップで準備チェック）</h3>
+      <div class="cook-ing-list">${ingListHtml}</div>
       ${stepsHtml}
-      <div style="margin-top:16px">
-        <button type="button" class="btn-primary full" id="showCookedCheckBtn">🍳 作った（使い切った食材を更新）</button>
-      </div>
+    `;
+
+    // 材料行タップで準備チェック／なしボタンは買い物リストへ即追加
+    body.querySelectorAll('.cook-ing-row').forEach(row => {
+      row.addEventListener('click', ev => {
+        const addBtn = ev.target.closest('[data-add-ing]');
+        if (addBtn) {
+          ev.stopPropagation();
+          quickAddMissingToShopping(addBtn.getAttribute('data-add-ing'));
+          addBtn.textContent = '✓追加済';
+          addBtn.className = 'ing-status in';
+          return;
+        }
+        row.classList.toggle('checked');
+      });
+    });
+
+    // 手順カードタップで完了チェック
+    body.querySelectorAll('.cook-step-card').forEach(card => {
+      card.addEventListener('click', () => card.classList.toggle('done'));
+    });
+
+    // 下部固定フッターに「作った」ボタンを配置
+    footer.innerHTML = `
+      <button type="button" class="btn-primary full" id="showCookedCheckBtn">🍳 作った（使い切った食材を更新）</button>
       <div id="cookedCheckContainer" hidden></div>
     `;
-    setTimeout(hydrateVisiblePhotos, 30);
 
     document.getElementById('showCookedCheckBtn').addEventListener('click', () => {
       const wrap = document.getElementById('cookedCheckContainer');
+      const btn = document.getElementById('showCookedCheckBtn');
+      if (!wrap.hidden) {
+        wrap.hidden = true;
+        btn.textContent = '🍳 作った（使い切った食材を更新）';
+        return;
+      }
       wrap.hidden = false;
+      btn.textContent = '▲ 使い切りチェックを閉じる';
       const inStockMatched = matched.filter(m => m.inStock);
       if (inStockMatched.length === 0) {
         wrap.innerHTML = `
           <div class="cooked-box">
-            <div style="font-size:0.85rem;font-weight:700;">「あり」の定番食材は該当ありません。</div>
+            <div style="font-size:0.84rem;font-weight:700;">「あり」の定番食材は該当ありません。</div>
           </div>
         `;
         return;
       }
       wrap.innerHTML = `
         <div class="cooked-box">
-          <div style="font-size:0.84rem;font-weight:800;">使い切った食材にチェック（→「なし」に更新）</div>
+          <div style="font-size:0.82rem;font-weight:800;">使い切った食材にチェック（→「なし」に更新）</div>
           <div class="cooked-check-list">
             ${inStockMatched.map(m => `
               <label class="cooked-check-item">
@@ -1610,9 +1759,9 @@
               </label>
             `).join('')}
           </div>
-          <label class="cooked-check-item" style="margin:6px 0 10px;padding-top:8px;border-top:1px dashed #fdba74;font-size:0.82rem;color:#9a3412;">
+          <label class="cooked-check-item" style="margin:4px 0 10px;padding-top:8px;border-top:1px dashed #fdba74;font-size:0.8rem;color:#9a3412;display:flex;">
             <input type="checkbox" id="cookedAddToTaskChk" checked />
-            <span>🛒 買い物リスト（「〇〇買う」）にも追加する</span>
+            <span>🛒 買い物リストにも追加する</span>
           </label>
           <button type="button" class="btn-primary full" id="submitCookedBtn">チェックした食材を更新</button>
         </div>
@@ -1625,6 +1774,7 @@
       });
     });
 
+    setTimeout(hydrateVisiblePhotos, 30);
     document.getElementById('recipeSheetBackdrop').hidden = false;
   }
 
@@ -1802,9 +1952,11 @@
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tab === tabName);
     });
-    const titles = { recipes: '作れるレシピ', catalog: 'レシピ一覧', fridge: '冷蔵庫', shopping: '買い物' };
-    document.getElementById('headerTitle').textContent = titles[tabName] || '作れるレシピ';
-    document.getElementById('receiptBtn').hidden = tabName !== 'fridge';
+    const titles = { catalog: 'レシピ一覧', recipes: '作れるレシピ', fridge: '冷蔵庫', shopping: '買い物' };
+    document.getElementById('headerTitle').textContent = titles[tabName] || 'レシピ一覧';
+    if (tabName === 'catalog' || tabName === 'recipes') {
+      setTimeout(hydrateVisiblePhotos, 30);
+    }
   }
 
   function escapeHtml(str) {
@@ -1893,9 +2045,17 @@
       handleReceiptFileSelected(file);
     });
 
-    document.getElementById('restockSearch').addEventListener('input', renderRestockGrid);
+    const fridgeSearchInput = document.getElementById('fridgeSearchInput');
+    if (fridgeSearchInput) fridgeSearchInput.addEventListener('input', renderFridgeTab);
 
-    document.querySelectorAll('#fridgeTypeFilter .cat-filter-chip').forEach(btn => {
+    document.querySelectorAll('.segment-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        fridgeViewMode = btn.dataset.mode || 'instock';
+        renderFridgeTab();
+      });
+    });
+
+    document.querySelectorAll('#fridgeTypeFilter .kind-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         fridgeKindFilter = btn.dataset.kind || 'all';
         renderFridgeTab();

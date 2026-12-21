@@ -3,34 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#EA580C" />
+  <meta name="theme-color" content="#F97316" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="冷蔵庫(試)" />
-  <title>【テスト】冷蔵庫・レシピ・買い物（統合テスト版）</title>
+  <title>【テスト】おいしかったレシピ帳 × 冷蔵庫</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&display=swap" rel="stylesheet" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=14" />
+  <link rel="stylesheet" href="./styles.css?v=17" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- ヘッダー -->
+    <!-- ヘッダー（元レシピ帳テイスト） -->
     <header class="app-header">
       <div class="header-left">
-        <h1 class="app-title" id="headerTitle">レシピ</h1>
-        <span class="mode-badge" id="modeBadge">デモ</span>
-        <span style="font-size:0.65rem;color:#a8a29e;font-weight:700;">v16</span>
+        <span class="brand-icon" aria-hidden="true">🍽️</span>
+        <div class="header-title-wrap">
+          <div class="header-title-row">
+            <h1 class="app-title" id="headerTitle">レシピ一覧</h1>
+            <span class="mode-badge" id="modeBadge">デモ</span>
+            <span class="ver-label">v17</span>
+          </div>
+        </div>
       </div>
       <div class="header-actions">
         <button class="icon-btn" id="syncBtn" title="今すぐ同期" aria-label="今すぐ同期">
           <span class="sync-icon" id="syncIcon">↻</span>
         </button>
-        <button class="btn-receipt" id="receiptBtn" hidden>
-          📷 レシート
-        </button>
-        <button class="icon-btn" id="settingsBtn" title="接続設定" aria-label="接続設定">
+        <button class="icon-btn" id="settingsBtn" title="設定・スキル" aria-label="設定・スキル">
           ⚙
         </button>
       </div>
@@ -41,8 +46,32 @@
 
     <!-- メインコンテンツ -->
     <main class="main-content">
-      <!-- タブ1：レシピ（今すぐ作れる／あと1品） -->
-      <section class="tab-panel active" id="tab-recipes" aria-label="レシピ">
+      <!-- タブ1：レシピ一覧（トップ画面・2列写真グリッド） -->
+      <section class="tab-panel active" id="tab-catalog" aria-label="レシピ一覧">
+        <div class="catalog-controls">
+          <div class="catalog-top-row">
+            <div class="search-wrap">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input
+                type="search"
+                id="catalogSearchInput"
+                class="text-input search-input"
+                placeholder="料理名・材料・タグで検索"
+                autocomplete="off"
+              />
+            </div>
+            <button type="button" class="btn-primary btn-register" id="openRegisterBtn">＋ 登録</button>
+          </div>
+          <div class="category-filter-bar no-scrollbar" id="catalogCategoryBar"></div>
+        </div>
+        <div class="list-meta-row">
+          <span class="task-list-meta" id="catalogMeta"></span>
+        </div>
+        <div id="catalogListContainer" class="recipe-grid-2col"></div>
+      </section>
+
+      <!-- タブ2：作れるレシピ（1列見やすいカード） -->
+      <section class="tab-panel" id="tab-recipes" aria-label="作れるレシピ">
         <div class="recipe-toolbar">
           <div class="summary-pills" id="recipeSummary"></div>
           <button class="btn-ai-pill" id="aiArrangeTopBtn">
@@ -56,61 +85,61 @@
         </button>
       </section>
 
-      <!-- タブ2：レシピ一覧（検索・カテゴリ絞り込み・写真付き） -->
-      <section class="tab-panel" id="tab-catalog" aria-label="レシピ一覧">
-        <div class="catalog-controls">
-          <div class="catalog-top-row">
-            <input
-              type="search"
-              id="catalogSearchInput"
-              class="text-input"
-              placeholder="レシピ名・材料名で検索（例：豚、スープ）"
-              autocomplete="off"
-            />
-            <button type="button" class="btn-primary btn-register" id="openRegisterBtn">＋ 登録</button>
-          </div>
-          <div class="category-filter-bar" id="catalogCategoryBar"></div>
-        </div>
-        <div class="task-list-meta" id="catalogMeta"></div>
-        <div id="catalogListContainer" class="recipe-sections"></div>
-      </section>
-
-      <!-- タブ2：冷蔵庫 -->
+      <!-- タブ3：冷蔵庫（完全刷新：あるもの／追加・編集の2モード） -->
       <section class="tab-panel" id="tab-fridge" aria-label="冷蔵庫">
-        <div class="fridge-top-bar">
-          <div class="fridge-action-row">
-            <button type="button" class="btn-voice" id="fridgeVoiceBtn">
-              🎤 音声登録
-            </button>
-            <button type="button" class="btn-paste" id="fridgePasteBtn">
-              📋 貼って一括登録
-            </button>
+        <!-- コンパクトな1行アクションバー -->
+        <div class="fridge-quick-actions">
+          <button type="button" class="quick-act-btn voice" id="fridgeVoiceBtn">
+            <span>🎤</span><span>音声登録</span>
+          </button>
+          <button type="button" class="quick-act-btn paste" id="fridgePasteBtn">
+            <span>📋</span><span>貼付登録</span>
+          </button>
+          <button type="button" class="quick-act-btn receipt" id="receiptBtn">
+            <span>📷</span><span>レシート</span>
+          </button>
+        </div>
+
+        <div class="batch-status" id="batchStatus" hidden></div>
+
+        <!-- 2モード切替セグメント -->
+        <div class="segment-control" role="tablist" aria-label="冷蔵庫表示モード">
+          <button type="button" class="segment-btn active" id="segInStockBtn" data-mode="instock">
+            あるもの <span class="seg-count" id="segInStockCount">0</span>
+          </button>
+          <button type="button" class="segment-btn" id="segEditBtn" data-mode="edit">
+            追加・編集 <span class="seg-count" id="segAllCount">0</span>
+          </button>
+        </div>
+
+        <!-- 検索＋すべて／食材／調味料 絞り込み -->
+        <div class="fridge-filter-row">
+          <div class="search-wrap" style="flex:1;">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input type="search" id="fridgeSearchInput" class="text-input search-input" placeholder="食材・調味料を検索" autocomplete="off" />
           </div>
-          <span class="batch-status" id="batchStatus" hidden></span>
+          <div class="kind-pills" id="fridgeTypeFilter">
+            <button type="button" class="kind-pill active" data-kind="all">全て</button>
+            <button type="button" class="kind-pill" data-kind="food">食材</button>
+            <button type="button" class="kind-pill" data-kind="seasoning">調味</button>
+          </div>
         </div>
 
-        <div class="category-filter-bar" id="fridgeTypeFilter" style="margin-bottom:10px;">
-          <button type="button" class="cat-filter-chip active" data-kind="all">すべて</button>
-          <button type="button" class="cat-filter-chip" data-kind="food">食材のみ</button>
-          <button type="button" class="cat-filter-chip" data-kind="seasoning">調味料のみ</button>
-        </div>
-
-        <p class="helper-hint">
-          「あり」のものだけ表示中。<strong>1タップで「なし」＆買い物リスト追加</strong>（カテゴリ名タップで開閉）。
+        <p class="helper-hint" id="fridgeModeHint">
+          カテゴリを開いて<strong>1タップで「なし」＆買い物リストへ追加</strong>できます。
         </p>
 
-        <div id="fridgeChipsContainer" class="fridge-categories"></div>
+        <!-- あるものモード -->
+        <div id="fridgeInStockPanel">
+          <div id="fridgeChipsContainer" class="fridge-categories"></div>
+        </div>
 
-        <!-- テスト・初期登録用：アコーディオン＋定番追加 -->
-        <details class="restock-drawer" id="restockDrawer">
-          <summary>＋ 定番食材・調味料を「あり」に戻す／新規登録</summary>
-          <div class="restock-search-wrap">
-            <input type="search" id="restockSearch" class="text-input" placeholder="名前で絞り込み（例：豚、しょうゆ）" />
-          </div>
-          <div id="restockGrid" class="restock-accordion-list"></div>
+        <!-- 追加・編集モード -->
+        <div id="fridgeEditPanel" hidden>
+          <div id="restockGrid" class="fridge-categories"></div>
 
-          <form id="addMasterForm" class="add-master-form">
-            <div class="add-master-title">＋ マスタにない定番食材・調味料を追加</div>
+          <form id="addMasterForm" class="add-master-card">
+            <div class="add-master-title">＋ マスタにない定番食材・調味料を新規追加</div>
             <div class="add-master-row">
               <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
               <select id="newMasterCategory" class="text-input select-cat">
@@ -124,10 +153,10 @@
             </div>
             <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
           </form>
-        </details>
+        </div>
       </section>
 
-      <!-- タブ3：買い物（Google ToDoリスト同期） -->
+      <!-- タブ4：買い物（Google ToDoリスト同期） -->
       <section class="tab-panel" id="tab-shopping" aria-label="買い物">
         <form class="quick-add-form" id="quickAddForm">
           <input
@@ -142,7 +171,7 @@
         </form>
 
         <p class="helper-hint">
-          チェックを入れると完了になり、定番食材は<strong>自動で冷蔵庫「あり」</strong>に更新されます。
+          チェックで完了 → 定番食材は<strong>自動で冷蔵庫「あり」</strong>に補充されます。
         </p>
 
         <div class="task-list-meta" id="taskListMeta"></div>
@@ -155,16 +184,17 @@
       </section>
     </main>
 
-    <!-- 下部ナビゲーション（4タブ固定） -->
+    <!-- 下部ナビゲーション（4タブ固定：一覧を左端トップに） -->
     <nav class="bottom-nav" aria-label="メインナビゲーション">
-      <button class="nav-btn active" data-tab="recipes">
-        <span class="nav-icon">🍳</span>
-        <span class="nav-label">作れる</span>
-      </button>
-      <button class="nav-btn" data-tab="catalog">
+      <button class="nav-btn active" data-tab="catalog">
         <span class="nav-icon">📚</span>
         <span class="nav-label">一覧</span>
         <span class="nav-count" id="navCatalogCount" hidden>0</span>
+      </button>
+      <button class="nav-btn" data-tab="recipes">
+        <span class="nav-icon">🍳</span>
+        <span class="nav-label">作れる</span>
+        <span class="nav-count ready-badge" id="navReadyCount" hidden>0</span>
       </button>
       <button class="nav-btn" data-tab="fridge">
         <span class="nav-icon">🧊</span>
@@ -179,15 +209,16 @@
     </nav>
   </div>
 
-  <!-- レシピ詳細ボトムシート -->
+  <!-- レシピ詳細ボトムシート（調理強化版・下部固定フッター付き） -->
   <div class="sheet-backdrop" id="recipeSheetBackdrop" hidden>
-    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="sheetRecipeTitle">
+    <div class="bottom-sheet tall" role="dialog" aria-modal="true" aria-labelledby="sheetRecipeTitle">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
         <h2 id="sheetRecipeTitle" class="sheet-title">レシピ詳細</h2>
         <button class="icon-btn" id="closeRecipeSheetBtn" aria-label="閉じる">✕</button>
       </div>
       <div class="sheet-body" id="sheetRecipeBody"></div>
+      <div class="sheet-footer" id="sheetRecipeFooter"></div>
     </div>
   </div>
 
@@ -196,7 +227,7 @@
     <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
-        <h2 id="settingsTitle" class="sheet-title">GAS接続設定（テスト版）</h2>
+        <h2 id="settingsTitle" class="sheet-title">設定・Geminiスキル</h2>
         <button class="icon-btn" id="closeSettingsBtn" aria-label="閉じる">✕</button>
       </div>
       <div class="sheet-body">
@@ -210,7 +241,7 @@
             <input type="password" id="settingPasscode" class="text-input" placeholder="fridge2026" />
           </label>
           <p class="field-help">
-            ※URLが空のときはローカルの「デモデータ」で動作します。GASをデプロイしたらURLを入力して保存してください。
+            ※URLが空のときはローカルの「デモデータ」で動作します。
           </p>
           <div class="settings-actions">
             <button type="submit" class="btn-primary full">保存して同期</button>
@@ -230,7 +261,7 @@
         <div class="skill-prompt-section">
           <h3 class="recipe-section-title" style="margin-top:14px;">🧾 Gemini用 レシート読取スキルプロンプト（\$0方式）</h3>
           <p class="field-help">
-            レシート画像を普段の Gemini アプリ（無料）に渡し、出力をコピーして冷蔵庫タブの「📋 貼って一括登録」を押すと、在庫「あり」更新＋タスク自動完了まで無料で完了します。
+            レシート画像を普段の Gemini アプリ（無料）に渡し、出力をコピーして冷蔵庫タブの「📋 貼付登録」を押すと、在庫「あり」更新＋タスク自動完了まで無料で完了します。
           </p>
           <textarea id="receiptSkillPromptText" class="ai-prompt-box" style="min-height:110px;" readonly></textarea>
           <button type="button" class="btn-secondary full" id="copyReceiptSkillBtn">📋 レシート用スキルプロンプトをコピー</button>
@@ -274,7 +305,7 @@
     </div>
   </div>
 
-  <!-- AIアレンジ（Phase 3 プレビュー）シート -->
+  <!-- AIアレンジシート -->
   <div class="sheet-backdrop" id="aiSheetBackdrop" hidden>
     <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="aiSheetTitle">
       <div class="sheet-handle"></div>
@@ -314,7 +345,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=16"></script>
+  <script src="./app.js?v=17"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
