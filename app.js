@@ -1967,7 +1967,7 @@
       const u = state.aiUsage;
       usageEl.textContent = u
         ? (u.enabled ? `本日のAI利用: ${u.used} / ${u.limit}回（2人共有・0時リセット）` : '本日のAI利用: GEMINI_API_KEY 未設定')
-        : '本日のAI利用: 同期後に表示（上限40回/日）';
+        : '本日のAI利用: 同期後に表示（上限30回/日）';
     }
     renderRestockGrid();
     document.getElementById('settingsBackdrop').hidden = false;
