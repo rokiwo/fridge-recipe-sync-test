@@ -6,7 +6,8 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '1.8.0-blank-master';
+const APP_VERSION = '2.0.0-ai-full';
+const DAILY_AI_LIMIT = 70;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
 const DEFAULT_RECIPE_FOLDER_ID = '1KIFa8SbU5iCY3l-qWB0KE5dlpeeINkw1';

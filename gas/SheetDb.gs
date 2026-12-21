@@ -212,6 +212,40 @@ function addMasterItem_(rawName, rawCategory, rawAliases, initialInStock) {
 }
 
 /**
+ * ④ AIが既存マスタと同一と判定した表記ゆれを自動で学習・追記する（2回目以降はAI不要で0秒一致）
+ */
+function appendAliasIfNeeded_(ingredientId, rawAlias) {
+  const id = String(ingredientId || '').trim();
+  const alias = String(rawAlias || '').trim();
+  if (!id || !alias || alias.length < 2) return false;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return false;
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    const sheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    if (!sheet || sheet.getLastRow() < 2) return false;
+
+    const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+    const normAlias = normalizeText_(alias);
+    for (let i = 0; i < vals.length; i++) {
+      if (String(vals[i][0] || '').trim() !== id) continue;
+      const name = String(vals[i][1] || '').trim();
+      const existingRaw = String(vals[i][3] || '').trim();
+      const list = existingRaw ? existingRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+      if (normalizeText_(name) === normAlias) return false;
+      if (list.some(function (a) { return normalizeText_(a) === normAlias; })) return false;
+      list.push(alias);
+      sheet.getRange(i + 2, 4).setValue(list.join(','));
+      return true;
+    }
+    return false;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
  * 文字列正規化（ひらがな・カタカナ揺れは残しつつ空白・記号・カッコ注記を整理）
  */
 function normalizeText_(raw) {

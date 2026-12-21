@@ -252,9 +252,11 @@ function reopenTask_(taskId) {
 /**
  * 完了済みToDoタスクを走査し、冷蔵庫在庫を自動で「あり」へ同期する
  *
- * 【重要】7日自動リセットとの衝突防止ルール：
- *   「完了日時 > 在庫の最終更新日時」かつ「前回同期時刻より新しい完了タスク」のみ反映する。
- *   これにより、過去に完了済みのまま残っている古いタスクが「あり」に復活させない。
+ * 【機能】
+ * 1. マスタ一致タスク → 在庫「あり」更新（買い足し時も最終更新日時を最新化）
+ * 2. マスタ未一致タスク → GEMINI_API_KEY がある場合、まとめて1回AI判定し
+ *    ・日用品/総菜/菓子/飲料は自動除外
+ *    ・食材/調味料は自動マスタ作成（または既存マスタへ表記ゆれ学習）＋在庫「あり」登録
  */
 function syncCompletedTasksToInventory_() {
   const props = PropertiesService.getScriptProperties();
@@ -267,30 +269,84 @@ function syncCompletedTasksToInventory_() {
 
   const syncStartedAt = nowIso_();
   const updatesById = {};
+  const unknownCompleted = [];
 
   taskData.items.forEach(function (t) {
-    if (!t.completed || !t.ingredientId) return;
+    if (!t.completed) return;
     const completedMs = t.completedAt ? Date.parse(t.completedAt) : 0;
     if (!completedMs || isNaN(completedMs)) return;
 
     // 前回同期より前の完了タスクはスキップ（永続再同期防止）
     if (lastSyncMs && completedMs <= lastSyncMs) return;
 
-    const inv = invMap[t.ingredientId];
-    const invUpdatedMs = (inv && inv.updatedAt) ? Date.parse(inv.updatedAt) : 0;
+    if (t.ingredientId) {
+      const inv = invMap[t.ingredientId];
+      const invUpdatedMs = (inv && inv.updatedAt) ? Date.parse(inv.updatedAt) : 0;
+      if (invUpdatedMs && completedMs <= invUpdatedMs) return;
 
-    // 在庫の最終更新より新しい完了イベントのみ反映（すでに「あり」でも買い足し時は最終更新日時を最新化）
-    if (invUpdatedMs && completedMs <= invUpdatedMs) return;
-
-    const prev = updatesById[t.ingredientId];
-    if (!prev || completedMs > Date.parse(prev.updatedAt)) {
-      updatesById[t.ingredientId] = {
-        ingredientId: t.ingredientId,
-        status: STOCK_STATUS.IN_STOCK,
-        updatedAt: t.completedAt
-      };
+      const prev = updatesById[t.ingredientId];
+      if (!prev || completedMs > Date.parse(prev.updatedAt)) {
+        updatesById[t.ingredientId] = {
+          ingredientId: t.ingredientId,
+          status: STOCK_STATUS.IN_STOCK,
+          updatedAt: t.completedAt
+        };
+      }
+    } else {
+      const clean = stripTaskActionSuffix_(t.title);
+      if (clean) {
+        unknownCompleted.push({ cleanTitle: clean, completedAt: t.completedAt });
+      }
     }
   });
+
+  // マスタ未一致の完了タスクを AI でまとめて1回判定（自動マスタ育成＆表記ゆれ学習）
+  const autoCreated = [];
+  if (unknownCompleted.length > 0 && hasGeminiApiKey_()) {
+    try {
+      const uniqueTitles = [];
+      const completedAtByTitle = {};
+      unknownCompleted.forEach(function (u) {
+        if (!completedAtByTitle[u.cleanTitle]) {
+          uniqueTitles.push(u.cleanTitle);
+          completedAtByTitle[u.cleanTitle] = u.completedAt;
+        }
+      });
+
+      const judged = classifyCompletedTasksWithGemini_(uniqueTitles, masters);
+      const byId = {};
+      masters.forEach(function (m) { byId[m.id] = m; });
+
+      judged.forEach(function (res) {
+        if (!res || !res.isFoodOrSeasoning) return;
+        const ts = completedAtByTitle[res.rawTitle] || syncStartedAt;
+        if (res.existingId && byId[res.existingId]) {
+          // 既存マスタの表記ゆれとして学習＆在庫「あり」
+          appendAliasIfNeeded_(res.existingId, res.rawTitle);
+          updatesById[res.existingId] = {
+            ingredientId: res.existingId,
+            status: STOCK_STATUS.IN_STOCK,
+            updatedAt: ts
+          };
+        } else if (res.standardName) {
+          const alias = (normalizeText_(res.rawTitle) !== normalizeText_(res.standardName)) ? res.rawTitle : '';
+          const addedRes = addMasterItem_(res.standardName, res.category || '野菜・きのこ', alias, true);
+          if (addedRes && addedRes.item) {
+            autoCreated.push(addedRes.item.name);
+            if (!addedRes.added) {
+              updatesById[addedRes.item.id] = {
+                ingredientId: addedRes.item.id,
+                status: STOCK_STATUS.IN_STOCK,
+                updatedAt: ts
+              };
+            }
+          }
+        }
+      });
+    } catch (err) {
+      Logger.log('完了タスクAI判定スキップ: ' + err.message);
+    }
+  }
 
   const updates = Object.keys(updatesById).map(function (k) { return updatesById[k]; });
   const stockResult = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
@@ -301,7 +357,40 @@ function syncCompletedTasksToInventory_() {
     syncedAt: syncStartedAt,
     previousSyncAt: cfg.lastTaskSyncAt || null,
     taskListTitle: taskData.taskListTitle,
-    updatedCount: stockResult.updated.length,
+    updatedCount: stockResult.updated.length + autoCreated.length,
+    autoCreated: autoCreated,
     updated: stockResult.updated
   };
+}
+
+/**
+ * 購入された食材リストに一致する未完了ToDoタスクを自動で完了にする（レシート・音声購入用）
+ */
+function completeMatchingTasks_(ingredientIds, names) {
+  const idSet = {};
+  (ingredientIds || []).forEach(function (id) { if (id) idSet[id] = true; });
+  const nameNormSet = {};
+  (names || []).forEach(function (n) {
+    const k = normalizeText_(stripTaskActionSuffix_(n));
+    if (k) nameNormSet[k] = true;
+  });
+
+  const taskData = listTasks_(false);
+  const completedTitles = [];
+  const now = nowIso_();
+
+  taskData.items.forEach(function (t) {
+    if (t.completed) return;
+    const hitById = t.ingredientId && idSet[t.ingredientId];
+    const hitByName = nameNormSet[normalizeText_(stripTaskActionSuffix_(t.title))];
+    if (hitById || hitByName) {
+      try {
+        Tasks.Tasks.patch({ status: 'completed', completed: now }, taskData.taskListId, t.id);
+        completedTitles.push(t.title);
+      } catch (err) {
+        Logger.log('タスク自動完了スキップ (' + t.title + '): ' + err.message);
+      }
+    }
+  });
+  return completedTitles;
 }

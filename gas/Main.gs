@@ -17,6 +17,7 @@ function doGet(e) {
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
+        aiUsage: getAiUsageStatus_(),
         timestamp: nowIso_()
       });
     }
@@ -31,6 +32,7 @@ function doGet(e) {
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
+        aiUsage: getAiUsageStatus_(),
         syncResult: syncResult,
         inventory: inventory,
         inStockCount: inventory.filter(function (i) { return i.inStock; }).length,
@@ -213,39 +215,149 @@ function handlePostAction_(body) {
     };
   }
 
-  // 8. レシート画像から定番食材のみ抽出して一括「あり」更新（Phase 3）
+  // 8. レシート画像から食材・調味料を抽出 → 自動マスタ作成＋「あり」更新＋買い物タスク自動完了
   if (action === 'scanReceipt') {
     const masters = getMasterItems_();
+    const byId = {};
+    masters.forEach(function (m) { byId[m.id] = m; });
+
     const extracted = extractReceiptIngredientsWithGemini_(
       body.imageBase64 || '',
       body.mimeType || 'image/jpeg',
       masters
     );
-    const updates = extracted.matchedItems.map(function (item) {
-      return { ingredientId: item.ingredientId, status: STOCK_STATUS.IN_STOCK };
+
+    const updates = [];
+    const matchedItems = [];
+    const createdNames = [];
+    const purchasedIds = [];
+    const purchasedNames = [];
+
+    (extracted.items || []).forEach(function (item) {
+      if (!item || !item.standardName) return;
+      if (item.existingId && byId[item.existingId]) {
+        const m = byId[item.existingId];
+        updates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
+        matchedItems.push({ ingredientId: m.id, name: m.name, category: m.category, receiptText: item.receiptText || '' });
+        purchasedIds.push(m.id);
+        purchasedNames.push(m.name);
+        if (item.receiptText) appendAliasIfNeeded_(m.id, item.receiptText);
+      } else {
+        const addedRes = addMasterItem_(item.standardName, item.category || '野菜・きのこ', '', true);
+        if (addedRes && addedRes.item) {
+          const it = addedRes.item;
+          if (addedRes.added) createdNames.push(it.name);
+          else updates.push({ ingredientId: it.id, status: STOCK_STATUS.IN_STOCK });
+          matchedItems.push({ ingredientId: it.id, name: it.name, category: it.category, receiptText: item.receiptText || '' });
+          purchasedIds.push(it.id);
+          purchasedNames.push(it.name);
+        }
+      }
     });
+
     const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
+    const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
+
     return {
       status: 'ok',
       version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
       storeName: extracted.storeName,
-      matchedItems: extracted.matchedItems,
+      matchedItems: matchedItems,
+      createdNames: createdNames,
+      completedTasks: completedTasks,
       excludedCount: extracted.excludedCount,
-      updatedCount: stockRes.updated.length,
-      updated: stockRes.updated
+      updatedCount: stockRes.updated.length + createdNames.length,
+      inventory: getInventoryJoined_()
     };
   }
 
-  // 9. 余り食材でGeminiアレンジレシピ提案（Phase 3）
-  if (action === 'arrangeRecipes') {
+  // 9. 今晩のおすすめ3案（冷蔵庫在庫 × レシピ集の好み学習 ＋ 代用食材提案）
+  if (action === 'suggestTonight' || action === 'arrangeRecipes') {
     const inStockNames = getInventoryJoined_()
       .filter(function (i) { return i.inStock; })
       .map(function (i) { return i.name; });
-    const result = generateArrangeRecipesWithGemini_(inStockNames, body.hint || '');
+    const recipeData = loadRecipesReadOnly_(false);
+    const result = suggestTonightMenusWithGemini_(inStockNames, recipeData.recipes || [], body.hint || '');
     return {
       status: 'ok',
       version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
       result: result
+    };
+  }
+
+  // 9b. ③ 音声の自然文コマンド（購入＋消費＋買い物追加を1回で同時処理）
+  if (action === 'voiceCommand') {
+    const masters = getMasterItems_();
+    const byId = {};
+    masters.forEach(function (m) { byId[m.id] = m; });
+
+    const parsed = parseNaturalVoiceCommandWithGemini_(body.transcript || '', masters);
+    const stockUpdates = [];
+    const purchasedIds = [];
+    const purchasedNames = [];
+    const consumedNames = [];
+    const addedTasks = [];
+    const createdNames = [];
+
+    // 1. 購入（あり＋未登録は自動マスタ作成＋タスク自動完了）
+    (parsed.purchased || []).forEach(function (p) {
+      if (!p || !p.name) return;
+      if (p.existingId && byId[p.existingId]) {
+        const m = byId[p.existingId];
+        stockUpdates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
+        purchasedIds.push(m.id);
+        purchasedNames.push(m.name);
+      } else {
+        const added = addMasterItem_(p.name, p.category || '野菜・きのこ', '', true);
+        if (added && added.item) {
+          if (added.added) createdNames.push(added.item.name);
+          else stockUpdates.push({ ingredientId: added.item.id, status: STOCK_STATUS.IN_STOCK });
+          purchasedIds.push(added.item.id);
+          purchasedNames.push(added.item.name);
+        }
+      }
+    });
+
+    // 2. 消費（なし＋買い物リスト追加）
+    (parsed.consumed || []).forEach(function (c) {
+      if (!c || !c.name) return;
+      const target = (c.existingId && byId[c.existingId]) ? byId[c.existingId] : matchIngredientByText_(c.name, masters);
+      if (target) {
+        stockUpdates.push({ ingredientId: target.id, status: STOCK_STATUS.OUT_OF_STOCK });
+        consumedNames.push(target.name);
+        if (c.addToShopping !== false) {
+          const tRes = addTaskIfNotExists_(target.name, '音声消費から自動追加');
+          if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+        }
+      } else if (c.addToShopping !== false) {
+        const tRes = addTaskIfNotExists_(c.name, '音声から追加');
+        if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+      }
+    });
+
+    // 3. 買い物追加のみ
+    (parsed.shoppingOnly || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      const tRes = addTaskIfNotExists_(s.name, '音声から追加');
+      if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+    });
+
+    if (stockUpdates.length > 0) bulkSetStockStatus_(stockUpdates);
+    const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
+
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
+      purchasedNames: purchasedNames,
+      consumedNames: consumedNames,
+      createdNames: createdNames,
+      completedTasks: completedTasks,
+      addedTasks: addedTasks,
+      inventory: getInventoryJoined_(),
+      tasks: listTasks_(true)
     };
   }
 

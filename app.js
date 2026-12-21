@@ -578,12 +578,16 @@
       }
       state.tasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
       state.taskListTitle = (boot.tasks && boot.tasks.taskListTitle) || '買い物リスト';
+      if (boot.aiUsage) state.aiUsage = boot.aiUsage;
       state.lastSyncedAt = new Date().toISOString();
       saveCache();
       renderAll();
 
       const syncedCount = boot.syncResult ? boot.syncResult.updatedCount : 0;
-      if (syncedCount > 0) {
+      const autoCreated = (boot.syncResult && Array.isArray(boot.syncResult.autoCreated)) ? boot.syncResult.autoCreated : [];
+      if (autoCreated.length > 0) {
+        showToast(`買い物完了から ${syncedCount}件反映（新規マスタ: ${autoCreated.join('・')}）`);
+      } else if (syncedCount > 0) {
         showToast(`買い物完了から ${syncedCount}件 を冷蔵庫「あり」に反映しました`);
       }
       setSyncState('idle', '');
@@ -1922,6 +1926,35 @@
     closeModalWithHistory('recipeSheetBackdrop');
   }
 
+  async function handleNaturalVoiceInput(transcript) {
+    // AI有効時は自然文コマンド（購入＋消費＋買い物追加を同時処理）をGAS経由で実行
+    if (isLiveMode() && state.aiUsage && state.aiUsage.enabled && state.aiUsage.remaining > 0) {
+      setSyncState('syncing', '音声をAI解析中…');
+      showToast(`「${transcript}」を解析しています…`);
+      try {
+        const resp = await apiPost('voiceCommand', { transcript });
+        if (resp.aiUsage) state.aiUsage = resp.aiUsage;
+        if (Array.isArray(resp.inventory)) state.inventory = resp.inventory;
+        if (resp.tasks && Array.isArray(resp.tasks.items)) state.tasks = resp.tasks.items;
+        saveCache();
+        renderAll();
+        setSyncState('idle', '');
+
+        const msgs = [];
+        if (resp.purchasedNames && resp.purchasedNames.length) msgs.push(`あり: ${resp.purchasedNames.join('・')}`);
+        if (resp.consumedNames && resp.consumedNames.length) msgs.push(`なし: ${resp.consumedNames.join('・')}`);
+        if (resp.completedTasks && resp.completedTasks.length) msgs.push(`完了: ${resp.completedTasks.join('・')}`);
+        if (resp.addedTasks && resp.addedTasks.length) msgs.push(`買物追加: ${resp.addedTasks.join('・')}`);
+        showToast(msgs.length ? msgs.join(' ／ ') : '音声を処理しました');
+        return;
+      } catch (err) {
+        setSyncState('idle', '');
+        // 上限超過や未対応時はローカル音声登録にフォールバック
+      }
+    }
+    handleFridgeVoiceResult(transcript, { autoCreateMaster: false });
+  }
+
   function openSettingsSheet() {
     document.getElementById('settingApiUrl').value = settings.apiUrl;
     document.getElementById('settingPasscode').value = settings.passcode;
@@ -1929,6 +1962,13 @@
     if (skillEl) skillEl.value = GEMINI_ARRANGE_SKILL_PROMPT;
     const recSkillEl = document.getElementById('receiptSkillPromptText');
     if (recSkillEl) recSkillEl.value = GEMINI_RECEIPT_SKILL_PROMPT;
+    const usageEl = document.getElementById('aiUsageStatusText');
+    if (usageEl) {
+      const u = state.aiUsage;
+      usageEl.textContent = u
+        ? (u.enabled ? `本日のAI利用: ${u.used} / ${u.limit}回（2人共有・0時リセット）` : '本日のAI利用: GEMINI_API_KEY 未設定')
+        : '本日のAI利用: 同期後に表示（上限70回/日）';
+    }
     renderRestockGrid();
     document.getElementById('settingsBackdrop').hidden = false;
     pushModalHistory('settings');
@@ -1955,26 +1995,31 @@
     const allCount = state.inventory.filter(i => i.inStock).length;
 
     const bodyEl = document.getElementById('aiSheetBody');
+    const aiEnabled = isLiveMode() && (!state.aiUsage || state.aiUsage.enabled !== false);
     bodyEl.innerHTML = `
       <p class="field-help" style="margin-bottom:8px;">
-        いま冷蔵庫「あり」の食材（食材 <strong>${foodCount}品</strong> / 調味料込み <strong>${allCount}品</strong>）でプロンプトを作り、<strong>Gemini アプリを開いてスキルでアレンジ</strong>します。
+        いま冷蔵庫「あり」の食材（食材 <strong>${foodCount}品</strong> / 調味料込み <strong>${allCount}品</strong>）× 既存レシピ集の好みから、<strong>今晩のおすすめ3案（代用食材アイデア付き）</strong>を提案します。
       </p>
-      <label class="cooked-check-item" style="margin-bottom:8px;font-size:0.82rem;">
-        <input type="checkbox" id="aiIncludeSeasoningsChk" />
-        <span>調味料もプロンプトに含める</span>
-      </label>
       <label class="field-label" style="margin-bottom:8px;">
         ひとこと希望（任意）
-        <input type="text" id="aiHintInput" class="text-input" placeholder="例：さっぱり系、子ども向け、お弁当にも" />
+        <input type="text" id="aiHintInput" class="text-input" placeholder="例：さっぱり系、15分以内、子ども向け" />
       </label>
-      <textarea class="ai-prompt-box" id="aiPromptText"></textarea>
-      <div class="settings-actions">
-        <button type="button" class="btn-primary full" id="copyAndOpenGeminiBtn">📋 コピーしてGeminiを開く</button>
-        <button type="button" class="btn-secondary full" id="copyAiPromptBtn">プロンプトだけコピー</button>
-      </div>
-      <p class="field-help" style="margin-top:8px;">
-        ※スキル未登録の方は、右上 <strong>⚙設定</strong> の「Gemini用 アレンジスキルプロンプト」を先に Gemini の Gem / スキルへ貼り付けておくと好み学習付きで動きます。
-      </p>
+      ${aiEnabled && allCount > 0
+        ? `<button type="button" class="btn-primary full" id="runTonightAiBtn" style="margin-bottom:10px;">✨ AIで今晩のおすすめ3案を即生成</button>`
+        : ''}
+      <div id="aiTonightResults"></div>
+      <details style="margin-top:10px;border-top:1px dashed var(--border);padding-top:10px;">
+        <summary style="font-size:0.8rem;font-weight:700;color:var(--text-muted);cursor:pointer;">📋 プロンプトをコピーして普段のGeminiアプリで開く（\$0）</summary>
+        <label class="cooked-check-item" style="margin:8px 0;font-size:0.8rem;">
+          <input type="checkbox" id="aiIncludeSeasoningsChk" />
+          <span>調味料もプロンプトに含める</span>
+        </label>
+        <textarea class="ai-prompt-box" id="aiPromptText"></textarea>
+        <div class="settings-actions">
+          <button type="button" class="btn-secondary full" id="copyAndOpenGeminiBtn">📋 コピーしてGeminiを開く</button>
+          <button type="button" class="btn-secondary full" id="copyAiPromptBtn">プロンプトだけコピー</button>
+        </div>
+      </details>
     `;
 
     const incChk = document.getElementById('aiIncludeSeasoningsChk');
@@ -1987,6 +2032,45 @@
     refreshPrompt();
     incChk.addEventListener('change', refreshPrompt);
     hintInput.addEventListener('input', refreshPrompt);
+
+    const runBtn = document.getElementById('runTonightAiBtn');
+    if (runBtn) {
+      runBtn.addEventListener('click', async () => {
+        runBtn.disabled = true;
+        runBtn.textContent = '✨ レシピ集と在庫から提案中…';
+        const resEl = document.getElementById('aiTonightResults');
+        resEl.innerHTML = '';
+        try {
+          const resp = await apiPost('suggestTonight', { hint: hintInput.value.trim() });
+          if (resp.aiUsage) state.aiUsage = resp.aiUsage;
+          const list = (resp.result && resp.result.suggestions) || [];
+          if (list.length === 0) {
+            resEl.innerHTML = `<div class="empty-state">提案が返りませんでした。もう一度お試しください。</div>`;
+          } else {
+            resEl.innerHTML = list.map(s => `
+              <div class="recipe-card" style="cursor:default;margin-bottom:8px;">
+                <div class="recipe-card-top">
+                  <h4 class="recipe-card-title">✨ ${escapeHtml(s.title)}</h4>
+                  <span class="status-tag ready">${escapeHtml(s.cookTime || '15分')}</span>
+                </div>
+                ${s.basedOnRecipe ? `<div class="recipe-meta">📖 ベース: ${escapeHtml(s.basedOnRecipe)}</div>` : ''}
+                <div class="recipe-meta">🧺 使う食材: ${escapeHtml((s.usedIngredients || []).join('・'))}</div>
+                ${s.substituteTip ? `<div style="margin-top:4px;font-size:0.78rem;color:#059669;font-weight:700;">🔄 ${escapeHtml(s.substituteTip)}</div>` : ''}
+                <ol style="margin:6px 0 4px;padding-left:18px;font-size:0.82rem;">
+                  ${(s.steps || []).map(st => `<li>${escapeHtml(st)}</li>`).join('')}
+                </ol>
+                ${s.point ? `<div style="font-size:0.78rem;color:#9a3412;">💡 ${escapeHtml(s.point)}</div>` : ''}
+              </div>
+            `).join('');
+          }
+        } catch (err) {
+          resEl.innerHTML = `<div class="empty-state" style="color:#dc2626;">生成エラー: ${escapeHtml(err.message)}</div>`;
+        } finally {
+          runBtn.disabled = false;
+          runBtn.textContent = '✨ もう一度3案を生成';
+        }
+      });
+    }
 
     const copyText = async (text) => {
       try {
@@ -2052,26 +2136,42 @@
     try {
       const { base64, mimeType } = await compressImageToBase64(file);
       const resp = await apiPost('scanReceipt', { imageBase64: base64, mimeType });
+      if (resp.aiUsage) state.aiUsage = resp.aiUsage;
 
-      const now = new Date().toISOString();
-      const matched = resp.matchedItems || [];
-      matched.forEach(m => {
-        const item = state.inventory.find(i => i.id === m.ingredientId);
-        if (item) {
-          item.inStock = true;
-          item.status = 'あり';
-          item.updatedAt = now;
-        }
-      });
+      if (Array.isArray(resp.inventory)) {
+        state.inventory = resp.inventory;
+      } else {
+        const now = new Date().toISOString();
+        (resp.matchedItems || []).forEach(m => {
+          const item = state.inventory.find(i => i.id === m.ingredientId);
+          if (item) {
+            item.inStock = true;
+            item.status = 'あり';
+            item.updatedAt = now;
+          }
+        });
+      }
+      if (Array.isArray(resp.completedTasks) && resp.completedTasks.length > 0) {
+        const doneNorms = new Set(resp.completedTasks.map(t => normalizeText(stripTaskActionSuffix(t))));
+        state.tasks.forEach(t => {
+          if (!t.completed && doneNorms.has(normalizeText(stripTaskActionSuffix(t.title)))) {
+            t.completed = true;
+            t.completedAt = new Date().toISOString();
+          }
+        });
+      }
+
       saveCache();
       renderAll();
       setSyncState('idle', '');
 
+      const matched = resp.matchedItems || [];
       if (matched.length === 0) {
-        showToast(`定番食材は見つかりませんでした（除外 ${resp.excludedCount || 0}件）`);
+        showToast(`食材・調味料は見つかりませんでした（除外 ${resp.excludedCount || 0}件）`);
       } else {
         const names = matched.map(m => m.name).join('・');
-        showToast(`「${names}」を「あり」に登録（除外 ${resp.excludedCount || 0}件）`);
+        const doneInfo = (resp.completedTasks && resp.completedTasks.length) ? `／タスク完了:${resp.completedTasks.length}件` : '';
+        showToast(`「${names}」を登録${doneInfo}（除外 ${resp.excludedCount || 0}件）`);
       }
     } catch (err) {
       setSyncState('error', 'レシート解析エラー: ' + err.message);
@@ -2230,7 +2330,7 @@
 
     const fridgeVoiceBtn = document.getElementById('fridgeVoiceBtn');
     if (fridgeVoiceBtn) {
-      fridgeVoiceBtn.addEventListener('click', () => startVoiceInput(fridgeVoiceBtn, handleFridgeVoiceResult));
+      fridgeVoiceBtn.addEventListener('click', () => startVoiceInput(fridgeVoiceBtn, handleNaturalVoiceInput));
     }
 
     const shoppingVoiceBtn = document.getElementById('shoppingVoiceBtn');
@@ -2313,7 +2413,7 @@
     if (regVoiceFoodBtn) {
       regVoiceFoodBtn.addEventListener('click', () => {
         startVoiceInput(regVoiceFoodBtn, (transcript) => {
-          handleFridgeVoiceResult(transcript, { autoCreateMaster: false });
+          handleNaturalVoiceInput(transcript);
         });
       });
     }

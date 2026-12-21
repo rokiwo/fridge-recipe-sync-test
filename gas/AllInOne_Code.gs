@@ -1,5 +1,5 @@
 /**
- * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ
+ * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ (v2.0.0-ai-full)
  * ファイル: AllInOne_Code.gs（1ファイル丸ごとコピペ用）
  */
 
@@ -13,7 +13,8 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '1.8.0-blank-master';
+const APP_VERSION = '2.0.0-ai-full';
+const DAILY_AI_LIMIT = 70;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
 const DEFAULT_RECIPE_FOLDER_ID = '1KIFa8SbU5iCY3l-qWB0KE5dlpeeINkw1';
@@ -351,6 +352,40 @@ function addMasterItem_(rawName, rawCategory, rawAliases, initialInStock) {
         updatedAt: now
       }
     };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * ④ AIが既存マスタと同一と判定した表記ゆれを自動で学習・追記する（2回目以降はAI不要で0秒一致）
+ */
+function appendAliasIfNeeded_(ingredientId, rawAlias) {
+  const id = String(ingredientId || '').trim();
+  const alias = String(rawAlias || '').trim();
+  if (!id || !alias || alias.length < 2) return false;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(3000)) return false;
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    const sheet = ss.getSheetByName(SHEET_NAMES.MASTER);
+    if (!sheet || sheet.getLastRow() < 2) return false;
+
+    const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+    const normAlias = normalizeText_(alias);
+    for (let i = 0; i < vals.length; i++) {
+      if (String(vals[i][0] || '').trim() !== id) continue;
+      const name = String(vals[i][1] || '').trim();
+      const existingRaw = String(vals[i][3] || '').trim();
+      const list = existingRaw ? existingRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [];
+      if (normalizeText_(name) === normAlias) return false;
+      if (list.some(function (a) { return normalizeText_(a) === normAlias; })) return false;
+      list.push(alias);
+      sheet.getRange(i + 2, 4).setValue(list.join(','));
+      return true;
+    }
+    return false;
   } finally {
     lock.releaseLock();
   }
@@ -879,9 +914,11 @@ function reopenTask_(taskId) {
 /**
  * 完了済みToDoタスクを走査し、冷蔵庫在庫を自動で「あり」へ同期する
  *
- * 【重要】7日自動リセットとの衝突防止ルール：
- *   「完了日時 > 在庫の最終更新日時」かつ「前回同期時刻より新しい完了タスク」のみ反映する。
- *   これにより、過去に完了済みのまま残っている古いタスクが「あり」に復活させない。
+ * 【機能】
+ * 1. マスタ一致タスク → 在庫「あり」更新（買い足し時も最終更新日時を最新化）
+ * 2. マスタ未一致タスク → GEMINI_API_KEY がある場合、まとめて1回AI判定し
+ *    ・日用品/総菜/菓子/飲料は自動除外
+ *    ・食材/調味料は自動マスタ作成（または既存マスタへ表記ゆれ学習）＋在庫「あり」登録
  */
 function syncCompletedTasksToInventory_() {
   const props = PropertiesService.getScriptProperties();
@@ -894,30 +931,84 @@ function syncCompletedTasksToInventory_() {
 
   const syncStartedAt = nowIso_();
   const updatesById = {};
+  const unknownCompleted = [];
 
   taskData.items.forEach(function (t) {
-    if (!t.completed || !t.ingredientId) return;
+    if (!t.completed) return;
     const completedMs = t.completedAt ? Date.parse(t.completedAt) : 0;
     if (!completedMs || isNaN(completedMs)) return;
 
     // 前回同期より前の完了タスクはスキップ（永続再同期防止）
     if (lastSyncMs && completedMs <= lastSyncMs) return;
 
-    const inv = invMap[t.ingredientId];
-    const invUpdatedMs = (inv && inv.updatedAt) ? Date.parse(inv.updatedAt) : 0;
+    if (t.ingredientId) {
+      const inv = invMap[t.ingredientId];
+      const invUpdatedMs = (inv && inv.updatedAt) ? Date.parse(inv.updatedAt) : 0;
+      if (invUpdatedMs && completedMs <= invUpdatedMs) return;
 
-    // 在庫の最終更新より新しい完了イベントのみ反映（すでに「あり」でも買い足し時は最終更新日時を最新化）
-    if (invUpdatedMs && completedMs <= invUpdatedMs) return;
-
-    const prev = updatesById[t.ingredientId];
-    if (!prev || completedMs > Date.parse(prev.updatedAt)) {
-      updatesById[t.ingredientId] = {
-        ingredientId: t.ingredientId,
-        status: STOCK_STATUS.IN_STOCK,
-        updatedAt: t.completedAt
-      };
+      const prev = updatesById[t.ingredientId];
+      if (!prev || completedMs > Date.parse(prev.updatedAt)) {
+        updatesById[t.ingredientId] = {
+          ingredientId: t.ingredientId,
+          status: STOCK_STATUS.IN_STOCK,
+          updatedAt: t.completedAt
+        };
+      }
+    } else {
+      const clean = stripTaskActionSuffix_(t.title);
+      if (clean) {
+        unknownCompleted.push({ cleanTitle: clean, completedAt: t.completedAt });
+      }
     }
   });
+
+  // マスタ未一致の完了タスクを AI でまとめて1回判定（自動マスタ育成＆表記ゆれ学習）
+  const autoCreated = [];
+  if (unknownCompleted.length > 0 && hasGeminiApiKey_()) {
+    try {
+      const uniqueTitles = [];
+      const completedAtByTitle = {};
+      unknownCompleted.forEach(function (u) {
+        if (!completedAtByTitle[u.cleanTitle]) {
+          uniqueTitles.push(u.cleanTitle);
+          completedAtByTitle[u.cleanTitle] = u.completedAt;
+        }
+      });
+
+      const judged = classifyCompletedTasksWithGemini_(uniqueTitles, masters);
+      const byId = {};
+      masters.forEach(function (m) { byId[m.id] = m; });
+
+      judged.forEach(function (res) {
+        if (!res || !res.isFoodOrSeasoning) return;
+        const ts = completedAtByTitle[res.rawTitle] || syncStartedAt;
+        if (res.existingId && byId[res.existingId]) {
+          // 既存マスタの表記ゆれとして学習＆在庫「あり」
+          appendAliasIfNeeded_(res.existingId, res.rawTitle);
+          updatesById[res.existingId] = {
+            ingredientId: res.existingId,
+            status: STOCK_STATUS.IN_STOCK,
+            updatedAt: ts
+          };
+        } else if (res.standardName) {
+          const alias = (normalizeText_(res.rawTitle) !== normalizeText_(res.standardName)) ? res.rawTitle : '';
+          const addedRes = addMasterItem_(res.standardName, res.category || '野菜・きのこ', alias, true);
+          if (addedRes && addedRes.item) {
+            autoCreated.push(addedRes.item.name);
+            if (!addedRes.added) {
+              updatesById[addedRes.item.id] = {
+                ingredientId: addedRes.item.id,
+                status: STOCK_STATUS.IN_STOCK,
+                updatedAt: ts
+              };
+            }
+          }
+        }
+      });
+    } catch (err) {
+      Logger.log('完了タスクAI判定スキップ: ' + err.message);
+    }
+  }
 
   const updates = Object.keys(updatesById).map(function (k) { return updatesById[k]; });
   const stockResult = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
@@ -928,9 +1019,42 @@ function syncCompletedTasksToInventory_() {
     syncedAt: syncStartedAt,
     previousSyncAt: cfg.lastTaskSyncAt || null,
     taskListTitle: taskData.taskListTitle,
-    updatedCount: stockResult.updated.length,
+    updatedCount: stockResult.updated.length + autoCreated.length,
+    autoCreated: autoCreated,
     updated: stockResult.updated
   };
+}
+
+/**
+ * 購入された食材リストに一致する未完了ToDoタスクを自動で完了にする（レシート・音声購入用）
+ */
+function completeMatchingTasks_(ingredientIds, names) {
+  const idSet = {};
+  (ingredientIds || []).forEach(function (id) { if (id) idSet[id] = true; });
+  const nameNormSet = {};
+  (names || []).forEach(function (n) {
+    const k = normalizeText_(stripTaskActionSuffix_(n));
+    if (k) nameNormSet[k] = true;
+  });
+
+  const taskData = listTasks_(false);
+  const completedTitles = [];
+  const now = nowIso_();
+
+  taskData.items.forEach(function (t) {
+    if (t.completed) return;
+    const hitById = t.ingredientId && idSet[t.ingredientId];
+    const hitByName = nameNormSet[normalizeText_(stripTaskActionSuffix_(t.title))];
+    if (hitById || hitByName) {
+      try {
+        Tasks.Tasks.patch({ status: 'completed', completed: now }, taskData.taskListId, t.id);
+        completedTitles.push(t.title);
+      } catch (err) {
+        Logger.log('タスク自動完了スキップ (' + t.title + '): ' + err.message);
+      }
+    }
+  });
+  return completedTitles;
 }
 
 
@@ -1116,16 +1240,21 @@ function loadRecipesReadOnly_(forceRefresh) {
 // >>>>>>>>>> GeminiService.gs <<<<<<<<<<
 
 /**
- * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ（テスト版）
+ * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ
  * ファイル: GeminiService.gs
- * 役割: Gemini API 連携
- *   1. レシート画像からの定番食材抽出（総菜・菓子・日用品・特売品を自動除外）
- *   2. 現在の「あり」食材を前提にしたアレンジレシピ提案
- *
- * ※スクリプトプロパティ GEMINI_API_KEY を設定して使用します。
+ * 役割: Gemini API 連携（1日70回ストッパー付き）
+ *   1. ペアカレ完了タスクからの食材・調味料自動判別＆マスタ育成
+ *   2. レシート画像からの定番食材抽出（空マスタ対応・不要品目自動除外）
+ *   3. 音声の自然文コマンド分解（消費・購入・買い物追加を同時処理）
+ *   4. 冷蔵庫×レシピ集の好み学習による「今晩のおすすめ3案（代用提案付き）」
  */
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
+const VALID_MASTER_CATEGORIES = ['肉・魚', '野菜・きのこ', '乳製品・卵', '豆腐・加工品', '主食・乾物', '調味料'];
+
+function hasGeminiApiKey_() {
+  return Boolean(getConfig_().geminiApiKey);
+}
 
 function requireGeminiApiKey_() {
   const key = getConfig_().geminiApiKey;
@@ -1135,8 +1264,58 @@ function requireGeminiApiKey_() {
   return key;
 }
 
+function getTodayJstKey_() {
+  return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+}
+
+function getAiUsageStatus_() {
+  const props = PropertiesService.getScriptProperties();
+  const today = getTodayJstKey_();
+  const savedDate = String(props.getProperty('AI_USAGE_DATE') || '');
+  const used = (savedDate === today) ? Number(props.getProperty('AI_USAGE_COUNT') || 0) : 0;
+  return {
+    date: today,
+    used: used,
+    limit: DAILY_AI_LIMIT,
+    remaining: Math.max(0, DAILY_AI_LIMIT - used),
+    enabled: hasGeminiApiKey_()
+  };
+}
+
+/**
+ * 1日70回ストッパー（2人共有でサーバー側一括管理・日本時間0時自動リセット）
+ */
+function consumeAiQuota_() {
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(3000)) {
+    try {
+      const props = PropertiesService.getScriptProperties();
+      const today = getTodayJstKey_();
+      const savedDate = String(props.getProperty('AI_USAGE_DATE') || '');
+      let count = (savedDate === today) ? Number(props.getProperty('AI_USAGE_COUNT') || 0) : 0;
+      if (count >= DAILY_AI_LIMIT) {
+        throw new Error('本日のAI利用上限（' + DAILY_AI_LIMIT + '回/日）に達しました。明日0時に自動リセットされます。');
+      }
+      count++;
+      props.setProperty('AI_USAGE_DATE', today);
+      props.setProperty('AI_USAGE_COUNT', String(count));
+      return { used: count, limit: DAILY_AI_LIMIT, remaining: Math.max(0, DAILY_AI_LIMIT - count) };
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  // ロック取得できない場合でも安全側で確認のみ
+  const st = getAiUsageStatus_();
+  if (st.used >= DAILY_AI_LIMIT) {
+    throw new Error('本日のAI利用上限（' + DAILY_AI_LIMIT + '回/日）に達しました。');
+  }
+  return st;
+}
+
 function callGeminiJson_(parts, responseSchema, temperature) {
   const apiKey = requireGeminiApiKey_();
+  consumeAiQuota_();
+
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' +
     GEMINI_MODEL + ':generateContent?key=' + encodeURIComponent(apiKey);
 
@@ -1159,7 +1338,7 @@ function callGeminiJson_(parts, responseSchema, temperature) {
   const code = resp.getResponseCode();
   const text = resp.getContentText('UTF-8');
   if (code < 200 || code >= 300) {
-    throw new Error('Gemini API エラー (' + code + '): ' + text.slice(0, 300));
+    throw new Error('Gemini API エラー (' + code + '): ' + text.slice(0, 260));
   }
 
   const json = JSON.parse(text);
@@ -1178,10 +1357,64 @@ function callGeminiJson_(parts, responseSchema, temperature) {
 }
 
 /**
- * レシート画像から「食材マスタに登録された定番食材だけ」を抽出する
- * @param {string} base64Image dataURLではなく純粋なBase64文字列
- * @param {string} mimeType 例: 'image/jpeg'
- * @param {Array} masterItems getMasterItems_() の戻り値
+ * ① 未登録の完了タスク一覧をまとめて1回で判定（食材・調味料のみ抽出／既存表記ゆれ学習／日用品自動除外）
+ */
+function classifyCompletedTasksWithGemini_(rawTitles, masterItems) {
+  const titles = Array.isArray(rawTitles) ? rawTitles.filter(Boolean).slice(0, 25) : [];
+  if (titles.length === 0) return [];
+
+  const masters = masterItems || getMasterItems_();
+  const masterListText = masters.length > 0
+    ? masters.map(function (m) { return m.id + ':' + m.name; }).join(', ')
+    : '（まだ空です）';
+
+  const promptText = [
+    'あなたは日本の家庭の冷蔵庫管理AIです。',
+    'Google ToDoリストで完了になった以下の買い物項目を1件ずつ判定し、JSONで返してください。',
+    '',
+    '【除外ルール（isFoodOrSeasoning = false にするもの）】',
+    '・日用品（ティッシュ、洗剤、ラップ、ゴミ袋、シャンプー、歯ブラシ、薬、電池など）',
+    '・総菜、弁当、揚げ物、菓子パン、お菓子、スイーツ、アイス',
+    '・飲料、お酒、コーヒー、お茶、水',
+    '・料理と無関係な用事・予定・メモ',
+    '',
+    '【食材・調味料のルール（isFoodOrSeasoning = true にするもの）】',
+    '・冷蔵庫やキッチンで在庫管理する食材・調味料のみ true にする。',
+    '・既存の【食材マスタ】に実質同じ食材があれば existingId にそのIDを入れ、新規なら空文字 "" にする。',
+    '・standardName は量や特売表記を省いた綺麗な標準名（例:「豚こま切れ200g」→「豚こま肉」）。',
+    '・category は必ず ' + JSON.stringify(VALID_MASTER_CATEGORIES) + ' の中から選ぶ。',
+    '',
+    '【既存食材マスタ】: ' + masterListText,
+    '【判定対象リスト】: ' + JSON.stringify(titles)
+  ].join('\n');
+
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      results: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            rawTitle: { type: 'STRING' },
+            isFoodOrSeasoning: { type: 'BOOLEAN' },
+            existingId: { type: 'STRING' },
+            standardName: { type: 'STRING' },
+            category: { type: 'STRING', enum: VALID_MASTER_CATEGORIES }
+          },
+          required: ['rawTitle', 'isFoodOrSeasoning', 'existingId', 'standardName', 'category']
+        }
+      }
+    },
+    required: ['results']
+  };
+
+  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.1);
+  return Array.isArray(parsed.results) ? parsed.results : [];
+}
+
+/**
+ * ② レシート画像から「食材・調味料だけ」を抽出（空マスタ対応・未登録も自動作成対象として返却）
  */
 function extractReceiptIngredientsWithGemini_(base64Image, mimeType, masterItems) {
   const cleanBase64 = String(base64Image || '').replace(/^data:[^;]+;base64,/, '').trim();
@@ -1190,53 +1423,53 @@ function extractReceiptIngredientsWithGemini_(base64Image, mimeType, masterItems
   }
 
   const masters = masterItems || getMasterItems_();
-  if (masters.length === 0) {
-    throw new Error('食材マスタが空です。まずは「＋ 登録 ＞ 🧊 食材・レシート」から定番食材を登録してください。');
-  }
-  const masterListText = masters.map(function (m) {
-    return m.id + ':' + m.name + (m.aliases.length ? '(' + m.aliases.join('/') + ')' : '');
-  }).join('\n');
-  const validIds = masters.map(function (m) { return m.id; });
+  const masterListText = masters.length > 0
+    ? masters.map(function (m) {
+      return m.id + ':' + m.name + (m.aliases.length ? '(' + m.aliases.join('/') + ')' : '');
+    }).join('\n')
+    : '（まだ登録なし：一般的な日本の標準名で抽出してください）';
 
   const promptText = [
-    'あなたは日本のスーパーのレシートから「冷蔵庫で在庫管理する定番食材だけ」を抽出するAIです。',
+    'あなたは日本のスーパーのレシートから「冷蔵庫やキッチンで在庫管理する食材・調味料だけ」を抽出するAIです。',
     '添付されたレシート画像を読み取り、以下の【厳守ルール】に従ってJSONのみ出力してください。',
     '',
-    '【厳守ルール】',
-    '1. 出力の matchedItems には、下記の【定番食材マスタ】に明確に一致する定番食材のみを含めること。',
-    '2. 以下は絶対に matchedItems に含めず、自動で除外すること：',
-    '   - 総菜・弁当・揚げ物・カット済み完成品・冷凍食品の完成メニュー',
-    '   - お菓子・スイーツ・アイス・スナック・パン菓子',
-    '   - 日用品（洗剤・ティッシュ・ラップ・ゴミ袋・レジ袋など）',
-    '   - 飲料・お酒・コーヒー・お茶',
-    '   - マスタに存在しないその日限りの特売品・調味料の買い足し',
-    '   - 値引き・割引・ポイント・消費税・合計行',
-    '3. ingredientId は必ず【定番食材マスタ】に存在するIDのみを使うこと。',
-    '4. 同じ ingredientId は重複させず1件にまとめること。',
-    '5. excludedCount には、レシート上で除外した商品行のおおよその件数を入れること。',
+    '【必ず除外するもの】',
+    '・総菜、弁当、揚げ物、完成品の冷凍食品',
+    '・お菓子、スイーツ、アイス、スナック、菓子パン',
+    '・日用品（洗剤、ティッシュ、ラップ、ゴミ袋、レジ袋など）',
+    '・飲料、お酒、コーヒー、お茶',
+    '・値引き、割引、ポイント、消費税、合計行',
     '',
-    '【定番食材マスタ】',
+    '【抽出ルール】',
+    '1. 食材・調味料のみを items に出力すること（重複は1件にまとめる）。',
+    '2. 下記の【既存食材マスタ】に一致する食材があれば existingId にそのIDを入れ、マスタにない食材は existingId を空文字 "" にすること。',
+    '3. standardName は量や産地・特売語を除いた一般的な標準名にすること（例:「国産豚こま切れ」→「豚こま肉」）。',
+    '4. category は必ず ' + JSON.stringify(VALID_MASTER_CATEGORIES) + ' のいずれかを選ぶこと。',
+    '',
+    '【既存食材マスタ】',
     masterListText
   ].join('\n');
 
   const schema = {
     type: 'OBJECT',
     properties: {
-      storeName: { type: 'STRING', description: '店舗名（不明なら空文字）' },
-      matchedItems: {
+      storeName: { type: 'STRING' },
+      items: {
         type: 'ARRAY',
         items: {
           type: 'OBJECT',
           properties: {
-            ingredientId: { type: 'STRING', enum: validIds },
-            receiptText: { type: 'STRING', description: 'レシート上の表記' }
+            existingId: { type: 'STRING' },
+            standardName: { type: 'STRING' },
+            category: { type: 'STRING', enum: VALID_MASTER_CATEGORIES },
+            receiptText: { type: 'STRING' }
           },
-          required: ['ingredientId', 'receiptText']
+          required: ['existingId', 'standardName', 'category', 'receiptText']
         }
       },
-      excludedCount: { type: 'INTEGER', description: '総菜・菓子・日用品など除外した概算件数' }
+      excludedCount: { type: 'INTEGER' }
     },
-    required: ['matchedItems', 'excludedCount']
+    required: ['items', 'excludedCount']
   };
 
   const parts = [
@@ -1250,47 +1483,112 @@ function extractReceiptIngredientsWithGemini_(base64Image, mimeType, masterItems
   ];
 
   const parsed = callGeminiJson_(parts, schema, 0.1);
-  const byId = {};
-  masters.forEach(function (m) { byId[m.id] = m; });
-
-  const seen = {};
-  const deduped = [];
-  (parsed.matchedItems || []).forEach(function (item) {
-    if (!item || !item.ingredientId || !byId[item.ingredientId]) return;
-    if (seen[item.ingredientId]) return;
-    seen[item.ingredientId] = true;
-    deduped.push({
-      ingredientId: item.ingredientId,
-      name: byId[item.ingredientId].name,
-      category: byId[item.ingredientId].category,
-      receiptText: String(item.receiptText || '').trim()
-    });
-  });
-
   return {
     storeName: String(parsed.storeName || '').trim(),
-    matchedItems: deduped,
+    items: Array.isArray(parsed.items) ? parsed.items : [],
     excludedCount: Number(parsed.excludedCount || 0)
   };
 }
 
 /**
- * 現在の「あり」食材を前提に、買い足し不要のアレンジレシピ案を3案生成する
+ * ③ 音声の自然文を「購入（あり＋タスク完了）」「消費（なし＋買い物追加）」「買い物追加のみ」に同時分解
  */
-function generateArrangeRecipesWithGemini_(inStockNames, hint) {
-  const names = Array.isArray(inStockNames) ? inStockNames.filter(Boolean) : [];
-  if (names.length === 0) {
-    throw new Error('冷蔵庫に「あり」の定番食材がありません。');
-  }
+function parseNaturalVoiceCommandWithGemini_(transcript, masterItems) {
+  const text = String(transcript || '').trim();
+  if (!text) throw new Error('音声テキストが空です。');
+
+  const masters = masterItems || getMasterItems_();
+  const masterListText = masters.length > 0
+    ? masters.map(function (m) { return m.id + ':' + m.name; }).join(', ')
+    : '（まだ空です）';
 
   const promptText = [
-    'あなたは日本の家庭料理が得意な時短シェフAIです。',
-    'いま冷蔵庫にある以下の食材だけ（＋一般的な基本調味料）を使い、買い足し不要ですぐ作れるアレンジレシピを3案提案してください。',
+    'あなたは日本の家庭の冷蔵庫・買い物アシスタントAIです。',
+    'ユーザーが話した以下の文章から、各食材・日用品に対する意図を分類してJSONで出力してください。',
     '',
-    '【いまある食材】: ' + names.join('、'),
+    '【3つの分類】',
+    '1. purchased：買ってきた・補充した・ある（「豚こま買った」「卵とキャベツある」等）。食材・調味料のみ入れる。',
+    '2. consumed：使い切った・なくなった・切らした（「牛乳なくなった」「卵使い切った」等）。買わないと明言していなければ addToShopping=true。',
+    '3. shoppingOnly：これから買いたい・買い物リストに入れて（「ティッシュ買ってきて」「明日のパン買っといて」等）。日用品もOK。',
+    '',
+    '※発話が「豚こま肉とキャベツと卵」のように食材名の羅列だけの場合は、すべて purchased として扱うこと。',
+    '※既存マスタに一致する食材があれば existingId にIDを入れ、なければ "" にすること。',
+    '※category は ' + JSON.stringify(VALID_MASTER_CATEGORIES) + ' から選ぶこと。',
+    '',
+    '【既存食材マスタ】: ' + masterListText,
+    '【ユーザーの発話】: ' + text
+  ].join('\n');
+
+  const schema = {
+    type: 'OBJECT',
+    properties: {
+      purchased: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            existingId: { type: 'STRING' },
+            name: { type: 'STRING' },
+            category: { type: 'STRING', enum: VALID_MASTER_CATEGORIES }
+          },
+          required: ['existingId', 'name', 'category']
+        }
+      },
+      consumed: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            existingId: { type: 'STRING' },
+            name: { type: 'STRING' },
+            addToShopping: { type: 'BOOLEAN' }
+          },
+          required: ['existingId', 'name', 'addToShopping']
+        }
+      },
+      shoppingOnly: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            name: { type: 'STRING' }
+          },
+          required: ['name']
+        }
+      }
+    },
+    required: ['purchased', 'consumed', 'shoppingOnly']
+  };
+
+  return callGeminiJson_([{ text: promptText }], schema, 0.1);
+}
+
+/**
+ * ⑤ 冷蔵庫在庫 × 既存レシピ集の好み学習から「今晩のおすすめ3案（代用提案付き）」を生成
+ */
+function suggestTonightMenusWithGemini_(inStockNames, recipes, hint) {
+  const names = Array.isArray(inStockNames) ? inStockNames.filter(Boolean) : [];
+  if (names.length === 0) {
+    throw new Error('冷蔵庫に「あり」の食材がまだ登録されていません。');
+  }
+
+  const recipeSummary = (Array.isArray(recipes) ? recipes : []).slice(0, 30).map(function (r) {
+    const ings = (r.ingredients || []).map(function (i) { return (i && i.name) || ''; }).filter(Boolean).slice(0, 6).join('/');
+    return r.title + '(★' + (r.rating || 5) + (r.isFavorite ? '♥' : '') + (r.memo ? ',メモ:' + r.memo.slice(0, 30) : '') + ',材料:' + ings + ')';
+  }).join('\n');
+
+  const promptText = [
+    'あなたは家族専属の時短シェフAIです。',
+    '以下の【いま冷蔵庫にある食材】と【過去のレシピ集（家族の好み）】を踏まえ、今晩のおすすめメニューを3案提案してください。',
+    '',
+    '【ルール】',
+    '1. 3案のうち少なくとも1案は、既存レシピ集の料理をベースに「今の在庫だけで作れる（または手持ち食材で代用できる）」提案を含めること。',
+    '2. 残りも原則【買い足し不要】で15〜20分で作れる実用的なアレンジ案にすること。',
+    '3. 代用食材を使う場合は substituteTip に「例：豚ロースの代わりに豚こま肉でOK」のように分かりやすく書くこと。',
+    '',
+    '【いま冷蔵庫にある食材】: ' + names.join('、'),
     hint ? ('【希望・条件】: ' + String(hint).trim()) : '',
-    '',
-    '各レシピは「忙しい平日でも15〜20分程度で作れる」実用的な内容にしてください。'
+    '【過去のレシピ集】:\n' + (recipeSummary || 'なし')
   ].filter(Boolean).join('\n');
 
   const schema = {
@@ -1303,18 +1601,20 @@ function generateArrangeRecipesWithGemini_(inStockNames, hint) {
           properties: {
             title: { type: 'STRING' },
             cookTime: { type: 'STRING' },
+            basedOnRecipe: { type: 'STRING' },
             usedIngredients: { type: 'ARRAY', items: { type: 'STRING' } },
+            substituteTip: { type: 'STRING' },
             steps: { type: 'ARRAY', items: { type: 'STRING' } },
             point: { type: 'STRING' }
           },
-          required: ['title', 'cookTime', 'usedIngredients', 'steps', 'point']
+          required: ['title', 'cookTime', 'basedOnRecipe', 'usedIngredients', 'substituteTip', 'steps', 'point']
         }
       }
     },
     required: ['suggestions']
   };
 
-  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.6);
+  const parsed = callGeminiJson_([{ text: promptText }], schema, 0.55);
   return {
     usedStockCount: names.length,
     suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : []
@@ -1443,6 +1743,7 @@ function doGet(e) {
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
+        aiUsage: getAiUsageStatus_(),
         timestamp: nowIso_()
       });
     }
@@ -1457,6 +1758,7 @@ function doGet(e) {
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
+        aiUsage: getAiUsageStatus_(),
         syncResult: syncResult,
         inventory: inventory,
         inStockCount: inventory.filter(function (i) { return i.inStock; }).length,
@@ -1639,39 +1941,149 @@ function handlePostAction_(body) {
     };
   }
 
-  // 8. レシート画像から定番食材のみ抽出して一括「あり」更新（Phase 3）
+  // 8. レシート画像から食材・調味料を抽出 → 自動マスタ作成＋「あり」更新＋買い物タスク自動完了
   if (action === 'scanReceipt') {
     const masters = getMasterItems_();
+    const byId = {};
+    masters.forEach(function (m) { byId[m.id] = m; });
+
     const extracted = extractReceiptIngredientsWithGemini_(
       body.imageBase64 || '',
       body.mimeType || 'image/jpeg',
       masters
     );
-    const updates = extracted.matchedItems.map(function (item) {
-      return { ingredientId: item.ingredientId, status: STOCK_STATUS.IN_STOCK };
+
+    const updates = [];
+    const matchedItems = [];
+    const createdNames = [];
+    const purchasedIds = [];
+    const purchasedNames = [];
+
+    (extracted.items || []).forEach(function (item) {
+      if (!item || !item.standardName) return;
+      if (item.existingId && byId[item.existingId]) {
+        const m = byId[item.existingId];
+        updates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
+        matchedItems.push({ ingredientId: m.id, name: m.name, category: m.category, receiptText: item.receiptText || '' });
+        purchasedIds.push(m.id);
+        purchasedNames.push(m.name);
+        if (item.receiptText) appendAliasIfNeeded_(m.id, item.receiptText);
+      } else {
+        const addedRes = addMasterItem_(item.standardName, item.category || '野菜・きのこ', '', true);
+        if (addedRes && addedRes.item) {
+          const it = addedRes.item;
+          if (addedRes.added) createdNames.push(it.name);
+          else updates.push({ ingredientId: it.id, status: STOCK_STATUS.IN_STOCK });
+          matchedItems.push({ ingredientId: it.id, name: it.name, category: it.category, receiptText: item.receiptText || '' });
+          purchasedIds.push(it.id);
+          purchasedNames.push(it.name);
+        }
+      }
     });
+
     const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
+    const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
+
     return {
       status: 'ok',
       version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
       storeName: extracted.storeName,
-      matchedItems: extracted.matchedItems,
+      matchedItems: matchedItems,
+      createdNames: createdNames,
+      completedTasks: completedTasks,
       excludedCount: extracted.excludedCount,
-      updatedCount: stockRes.updated.length,
-      updated: stockRes.updated
+      updatedCount: stockRes.updated.length + createdNames.length,
+      inventory: getInventoryJoined_()
     };
   }
 
-  // 9. 余り食材でGeminiアレンジレシピ提案（Phase 3）
-  if (action === 'arrangeRecipes') {
+  // 9. 今晩のおすすめ3案（冷蔵庫在庫 × レシピ集の好み学習 ＋ 代用食材提案）
+  if (action === 'suggestTonight' || action === 'arrangeRecipes') {
     const inStockNames = getInventoryJoined_()
       .filter(function (i) { return i.inStock; })
       .map(function (i) { return i.name; });
-    const result = generateArrangeRecipesWithGemini_(inStockNames, body.hint || '');
+    const recipeData = loadRecipesReadOnly_(false);
+    const result = suggestTonightMenusWithGemini_(inStockNames, recipeData.recipes || [], body.hint || '');
     return {
       status: 'ok',
       version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
       result: result
+    };
+  }
+
+  // 9b. ③ 音声の自然文コマンド（購入＋消費＋買い物追加を1回で同時処理）
+  if (action === 'voiceCommand') {
+    const masters = getMasterItems_();
+    const byId = {};
+    masters.forEach(function (m) { byId[m.id] = m; });
+
+    const parsed = parseNaturalVoiceCommandWithGemini_(body.transcript || '', masters);
+    const stockUpdates = [];
+    const purchasedIds = [];
+    const purchasedNames = [];
+    const consumedNames = [];
+    const addedTasks = [];
+    const createdNames = [];
+
+    // 1. 購入（あり＋未登録は自動マスタ作成＋タスク自動完了）
+    (parsed.purchased || []).forEach(function (p) {
+      if (!p || !p.name) return;
+      if (p.existingId && byId[p.existingId]) {
+        const m = byId[p.existingId];
+        stockUpdates.push({ ingredientId: m.id, status: STOCK_STATUS.IN_STOCK });
+        purchasedIds.push(m.id);
+        purchasedNames.push(m.name);
+      } else {
+        const added = addMasterItem_(p.name, p.category || '野菜・きのこ', '', true);
+        if (added && added.item) {
+          if (added.added) createdNames.push(added.item.name);
+          else stockUpdates.push({ ingredientId: added.item.id, status: STOCK_STATUS.IN_STOCK });
+          purchasedIds.push(added.item.id);
+          purchasedNames.push(added.item.name);
+        }
+      }
+    });
+
+    // 2. 消費（なし＋買い物リスト追加）
+    (parsed.consumed || []).forEach(function (c) {
+      if (!c || !c.name) return;
+      const target = (c.existingId && byId[c.existingId]) ? byId[c.existingId] : matchIngredientByText_(c.name, masters);
+      if (target) {
+        stockUpdates.push({ ingredientId: target.id, status: STOCK_STATUS.OUT_OF_STOCK });
+        consumedNames.push(target.name);
+        if (c.addToShopping !== false) {
+          const tRes = addTaskIfNotExists_(target.name, '音声消費から自動追加');
+          if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+        }
+      } else if (c.addToShopping !== false) {
+        const tRes = addTaskIfNotExists_(c.name, '音声から追加');
+        if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+      }
+    });
+
+    // 3. 買い物追加のみ
+    (parsed.shoppingOnly || []).forEach(function (s) {
+      if (!s || !s.name) return;
+      const tRes = addTaskIfNotExists_(s.name, '音声から追加');
+      if (tRes && tRes.added) addedTasks.push(tRes.task.title);
+    });
+
+    if (stockUpdates.length > 0) bulkSetStockStatus_(stockUpdates);
+    const completedTasks = purchasedNames.length > 0 ? completeMatchingTasks_(purchasedIds, purchasedNames) : [];
+
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      aiUsage: getAiUsageStatus_(),
+      purchasedNames: purchasedNames,
+      consumedNames: consumedNames,
+      createdNames: createdNames,
+      completedTasks: completedTasks,
+      addedTasks: addedTasks,
+      inventory: getInventoryJoined_(),
+      tasks: listTasks_(true)
     };
   }
 
