@@ -696,12 +696,13 @@
 
   function updateModeBadge() {
     const badge = document.getElementById('modeBadge');
+    const pill = document.getElementById('settingsBtn');
     if (isLiveMode()) {
-      badge.textContent = '連携中';
-      badge.classList.add('live');
+      if (badge) badge.textContent = '連携中';
+      if (pill) pill.classList.add('live');
     } else {
-      badge.textContent = 'デモ';
-      badge.classList.remove('live');
+      if (badge) badge.textContent = 'デモ';
+      if (pill) pill.classList.remove('live');
     }
   }
 
@@ -2523,9 +2524,44 @@
   } catch (err) {
     setSyncState('error', '初期化エラー(render): ' + err.message);
   }
+  async function prefetchMissingRecipePhotos() {
+    if (!isLiveMode() || isHydratingPhotos) return;
+    const allIds = [...new Set(
+      (state.recipes || [])
+        .map(r => resolveRecipePhotoInfo(r).gasFileId)
+        .filter(fid => fid && !photoCache[fid])
+    )];
+    if (allIds.length === 0) return;
+
+    isHydratingPhotos = true;
+    try {
+      const chunks = [];
+      for (let i = 0; i < allIds.length; i += 5) {
+        chunks.push(allIds.slice(i, i + 5));
+      }
+      for (let i = 0; i < chunks.length; i += 3) {
+        await Promise.all(chunks.slice(i, i + 3).map(async (chunk) => {
+          try {
+            const resp = await apiGet('photos', { ids: chunk.join(',') });
+            const map = (resp && resp.photos) || {};
+            chunk.forEach(fid => {
+              if (map[fid]) applyPhotoDataToDom(fid, map[fid]);
+            });
+          } catch {
+            // ignore background prefetch errors
+          }
+        }));
+      }
+    } finally {
+      isHydratingPhotos = false;
+    }
+  }
+
   // IndexedDB から全写真をノータイム復元してから不足分だけサーバー取得
   loadAllPhotosFromIdb().then(() => {
-    hydrateVisiblePhotos();
+    hydrateVisiblePhotos().then(() => {
+      setTimeout(prefetchMissingRecipePhotos, 800);
+    });
   });
   if (isLiveMode()) {
     syncAllFromServer({ silent: true });

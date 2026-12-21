@@ -15,29 +15,31 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=17" />
+  <link rel="stylesheet" href="./styles.css?v=19" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- ヘッダー（元レシピ帳テイスト） -->
+    <!-- ヘッダー（元の「おいしかったレシピ帳」配置に完全統一） -->
     <header class="app-header">
       <div class="header-left">
         <span class="brand-icon" aria-hidden="true">🍽️</span>
         <div class="header-title-wrap">
           <div class="header-title-row">
             <h1 class="app-title" id="headerTitle">レシピ一覧</h1>
-            <span class="mode-badge" id="modeBadge">デモ</span>
-            <span class="ver-label">v18</span>
+            <span class="ver-label">v19</span>
           </div>
         </div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn" id="syncBtn" title="今すぐ同期" aria-label="今すぐ同期">
-          <span class="sync-icon" id="syncIcon">↻</span>
+        <button type="button" class="header-sync-pill" id="syncBtn" title="最新データを取得">
+          <svg id="syncIcon" class="sync-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span>更新</span>
         </button>
-        <button class="icon-btn" id="settingsBtn" title="設定・スキル" aria-label="設定・スキル">
-          ⚙
+        <button type="button" class="header-status-pill" id="settingsBtn" title="連携設定・Geminiスキル">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="modeBadge">デモ</span>
         </button>
+        <a href="./manual.html" target="_blank" rel="noopener" class="header-help-btn" title="使い方・説明書" aria-label="使い方・説明書">📖</a>
       </div>
     </header>
 
@@ -264,12 +266,20 @@
         </form>
 
         <div class="skill-prompt-section">
+          <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
+        </div>
+
+        <div class="skill-prompt-section">
           <h3 class="recipe-section-title" style="margin-top:16px;">✨ Gemini用 レシピ作成＆アレンジ スキルプロンプト</h3>
           <p class="field-help">
             元の「おいしかったレシピ帳」互換（<code># [レシピ帳]</code> 形式）。Gemini の Gem / スキルに貼ると、レシピ作成・URLアレンジ・余り食材アレンジが \$0 で使えます。
           </p>
           <textarea id="geminiSkillPromptText" class="ai-prompt-box" style="min-height:130px;" readonly></textarea>
           <button type="button" class="btn-secondary full" id="copyGeminiSkillBtn">📋 レシピ用スキルプロンプトをコピー</button>
+        </div>
+
+        <div class="skill-prompt-section">
+          <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
         </div>
 
         <div class="skill-prompt-section">
@@ -435,7 +445,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=18"></script>
+  <script src="./app.js?v=19"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

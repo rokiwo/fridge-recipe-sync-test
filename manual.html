@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#F97316" />
+  <title>取扱説明書｜おいしかったレシピ帳 × 冷蔵庫（テスト版）</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #faf8f5;
+      --surface: #ffffff;
+      --border: #e7e2da;
+      --text: #1c1917;
+      --muted: #78716c;
+      --primary: #f97316;
+      --primary-soft: #fff7ed;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 16px 16px 48px;
+    }
+    .hero {
+      background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+      border: 1px solid #fed7aa;
+      border-radius: 20px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      margin: 0 0 6px;
+      font-size: 1.3rem;
+      font-weight: 800;
+    }
+    .hero p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: #7c2d12;
+    }
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 12px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 0.84rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+      box-shadow: 0 2px 8px rgba(28, 25, 23, 0.04);
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 1.04rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #9a3412;
+    }
+    .card h3 {
+      margin: 12px 0 6px;
+      font-size: 0.92rem;
+      font-weight: 800;
+    }
+    .card p, .card li {
+      font-size: 0.88rem;
+      color: var(--text);
+    }
+    .card ul, .card ol {
+      margin: 6px 0 0;
+      padding-left: 20px;
+    }
+    .card li { margin-bottom: 6px; }
+    .pill {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid #a7f3d0;
+    }
+    .pill.orange {
+      background: var(--primary-soft);
+      color: #c2410c;
+      border-color: #fdba74;
+    }
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .flow-step {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-size: 0.86rem;
+    }
+    .flow-step strong { color: #c2410c; }
+    .tip {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      font-size: 0.82rem;
+      color: #78350f;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <a href="./index.html" class="back-link">← アプリに戻る</a>
+
+    <section class="hero">
+      <h1>📖 取扱説明書（レシピ × 冷蔵庫 × 買い物）</h1>
+      <p>
+        「おいしかったレシピ帳」と「冷蔵庫のあり／なし管理」と「ペアカレの買い物リスト（Google ToDo）」を1画面でつなぐ統合アプリの使い方ガイドです。
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>🔄 基本の1サイクル（これで自動循環！）</h2>
+      <div class="flow">
+        <div class="flow-step"><strong>① 冷蔵庫に登録</strong>：「冷蔵庫」タブの「追加・編集」または「🎤 音声」「📋 貼付」で、家にある定番食材を「あり」にする。</div>
+        <div class="flow-step"><strong>② 料理を選んで作る</strong>：「一覧」や「作れる」タブからレシピを開く。材料タップで準備チェック、手順タップで進行チェック。</div>
+        <div class="flow-step"><strong>③ 「🍳 作った」で使い切り更新</strong>：画面下部の「作った」から、使い切った食材にチェックして送信 → 冷蔵庫が「なし」になり、自動で買い物リストに追加！</div>
+        <div class="flow-step"><strong>④ ペアカレで買い物完了</strong>：ペアカレ（Google ToDoリスト）に品目名で自動反映。買い終わって完了チェックを入れると…</div>
+        <div class="flow-step"><strong>⑤ 冷蔵庫に自動補充</strong>：アプリを開き直す（または自動同期）だけで、買った食材が冷蔵庫の「あり」に自動復活します！</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>📱 4つのタブの使い方</h2>
+      <ul>
+        <li><strong>📚 一覧（トップ画面）</strong>：2列の写真グリッドで全レシピを一覧表示。料理名・材料・タグ検索、カテゴリ絞り込み、右上の <span class="pill orange">＋ 登録</span> から Gemini 出力（<code># [レシピ帳]</code>）の取り込みができます。</li>
+        <li><strong>🍳 作れる</strong>：いま冷蔵庫「あり」の食材から <strong>「今すぐ作れる」→「あと1品で買える」</strong> を自動表示（調味料は不足カウントから除外）。不足バッジを1タップで買い物リストに追加できます。</li>
+        <li><strong>🧊 冷蔵庫</strong>：<span class="pill">あるもの</span> と <span class="pill orange">追加・編集</span> を上部で切替。カテゴリ名タップで開閉できます。
+          <ul>
+            <li>「あるもの」でチップを1タップ → 即「なし」＆買い物リスト追加。もう買わないときは下部トーストの <strong>「買わない」</strong> を押せば買い物リストから外せます。</li>
+            <li>「追加・編集」は連続タップしても0.65秒後にまとめて保存するので消えません。</li>
+          </ul>
+        </li>
+        <li><strong>🛒 買い物</strong>：Google ToDoリストと双方向同期。チェックで完了にすると定番食材は自動で冷蔵庫「あり」に戻ります。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>✨ \$0（完全無料）で使う Gemini 連携</h2>
+      <h3>1. 余り食材で Gemini アレンジ</h3>
+      <ol>
+        <li>ヘッダー右上の <strong>「● 連携中」</strong> をタップして設定を開き、<strong>「レシピ用スキルプロンプト」</strong> をコピーして普段の Gemini アプリの Gem / スキルに1回だけ貼る。</li>
+        <li>「作れる」タブの <strong>「✨ 余り食材でGeminiアレンジ」</strong> → <strong>「📋 コピーしてGeminiを開く」</strong> を押してそのまま送信。</li>
+        <li>気に入ったら Gemini に「これ登録して」→ コピー → アプリの <strong>「＋ 登録」＞「📋 コピーから自動入力」</strong> で即登録！</li>
+      </ol>
+
+      <h3>2. レシート写真から \$0 一括登録</h3>
+      <ol>
+        <li>設定画面の <strong>「レシート用スキルプロンプト」</strong> をコピーして Gemini に登録。</li>
+        <li>普段の Gemini アプリ（無料）にレシート写真を送ると、総菜・菓子・日用品を除いた食材リストが1行で返ります。</li>
+        <li>出力をコピーして冷蔵庫タブの <strong>「📋 貼付登録」</strong> を1タップ → 買い物タスク完了＋冷蔵庫「あり」反映まで一括完了！</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>🔧 ヘッダーのボタンと便利機能</h2>
+      <ul>
+        <li><strong>緑の「↻ 更新」ボタン</strong>：今すぐ最新データを強制同期します（普段はアプリに戻った時・2分ごとに自動更新されます）。</li>
+        <li><strong>「● 連携中」ボタン</strong>：接続状態を表示。タップすると <strong>接続設定＆Geminiスキルコピー画面</strong> が開きます。</li>
+        <li><strong>Android の「戻る」ボタン</strong>：詳細シートが開いていればシートを閉じ、タブ移動後なら前のタブに戻ります。</li>
+      </ul>
+      <div class="tip">
+        💡 <strong>写真がすぐ出る仕組み</strong>：一度読み込んだ料理写真は端末内の大容量キャッシュ（IndexedDB）に保存されるため、2回目以降はほぼノータイムで表示されます。
+      </div>
+    </section>
+  </div>
+</body>
+</html>

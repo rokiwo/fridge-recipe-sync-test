@@ -134,6 +134,101 @@ button, label, a {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 元レシピ帳と同じ：緑の「更新」ピルボタン */
+.header-sync-pill {
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 11px;
+  background: #059669;
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(5, 150, 105, 0.25);
+  white-space: nowrap;
+}
+
+.header-sync-pill:active {
+  transform: scale(0.95);
+  background: #047857;
+}
+
+.sync-svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.sync-svg.spinning {
+  animation: spin 0.85s linear infinite;
+}
+
+/* 元レシピ帳と同じ：「● 連携中」ステータス兼・設定ボタン */
+.header-status-pill {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #fde68a;
+  border-radius: 11px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  white-space: nowrap;
+}
+
+.header-status-pill.live {
+  background: var(--surface);
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.header-status-pill:active {
+  transform: scale(0.95);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--warn);
+  flex-shrink: 0;
+}
+
+.header-status-pill.live .status-dot {
+  background: #10b981;
+}
+
+.header-help-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.header-help-btn:active {
+  transform: scale(0.94);
 }
 
 .icon-btn {
