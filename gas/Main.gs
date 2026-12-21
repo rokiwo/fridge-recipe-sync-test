@@ -252,8 +252,8 @@ function handlePostAction_(body) {
       masters
     );
 
-    // dryRun=true の場合は登録せず、確認・編集画面用に抽出結果だけ返す
-    if (body.dryRun === true) {
+    // デフォルトで登録前の確認・編集画面用に抽出結果だけ返す（dryRun === false 明示時のみ即時登録）
+    if (body.dryRun !== false) {
       const previewItems = (extracted.items || [])
         .filter(function (it) { return it && it.standardName; })
         .map(function (it) {

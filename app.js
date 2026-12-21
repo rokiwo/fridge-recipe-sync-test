@@ -637,7 +637,7 @@
     const u = state.aiUsage;
     usageEl.textContent = u
       ? (u.enabled ? `本日のAI利用: ${u.used} / ${u.limit}回（2人共有・0時リセット）` : '本日のAI利用: GEMINI_API_KEY 未設定')
-      : '本日のAI利用: 同期後に表示（上限30回/日）';
+      : '本日のAI利用: 同期後に表示（上限15回/日）';
   }
 
   // ============================================================
@@ -1545,7 +1545,7 @@
     const catalogCount = state.recipes.length;
     const readyCount = state.recipes
       .map(evaluateRecipe)
-      .filter(e => e.bucket === 'ready' || e.bucket === 'ready_noseason').length;
+      .filter(e => e.bucket === 'ready').length;
 
     const cBadge = document.getElementById('navCatalogCount');
     if (cBadge) {
@@ -1740,14 +1740,14 @@
     });
 
     const evaluated = filteredRecipes.map(evaluateRecipe);
-    const readyFull = evaluated.filter(e => e.bucket === 'ready');
+    const ready = evaluated.filter(e => e.bucket === 'ready');
     const readyNoSeason = evaluated.filter(e => e.bucket === 'ready_noseason');
-    const ready = readyFull.concat(readyNoSeason);
     const almost = evaluated.filter(e => e.bucket === 'almost');
 
     const summaryEl = document.getElementById('recipeSummary');
     summaryEl.innerHTML = `
       <span class="summary-pill ready">今すぐ作れる ${ready.length}</span>
+      ${readyNoSeason.length > 0 ? `<span class="summary-pill almost">調味料なし ${readyNoSeason.length}</span>` : ''}
       <span class="summary-pill almost">あと1品 ${almost.length}</span>
       <span class="summary-pill">対象 ${evaluated.length}品</span>
     `;
@@ -1771,9 +1771,10 @@
     };
 
     renderGroup('✅ 今すぐ作れるレシピ', ready);
+    renderGroup('🧂 調味料があれば作れるレシピ', readyNoSeason);
     renderGroup('🛒 あと1品で買えるレシピ', almost);
 
-    if (ready.length === 0 && almost.length === 0) {
+    if (ready.length === 0 && readyNoSeason.length === 0 && almost.length === 0) {
       container.innerHTML = `<div class="empty-state">${(q || readyCategory !== 'すべて') ? '絞り込み条件に一致する作れるレシピはありません。' : '今すぐ作れる・あと1品のレシピはまだありません。'}<br>下の「レシピ一覧をすべて見る」から全レシピを確認できます。</div>`;
     }
     setTimeout(hydrateVisiblePhotos, 50);
@@ -2669,17 +2670,20 @@
       setSyncState('idle', '');
 
       // 新GAS（dryRun対応）なら確認・編集画面を表示
-      if (resp.dryRun) {
+      if (resp.dryRun || Array.isArray(resp.items)) {
         openReceiptReviewSheet(resp);
         return;
       }
 
-      // 旧GAS互換フォールバック
+      // 旧GAS互換フォールバック（再デプロイ前だった場合）
       if (Array.isArray(resp.inventory)) state.inventory = resp.inventory;
       saveCache();
       renderAll();
       const matched = resp.matchedItems || [];
-      showToast(matched.length ? `「${matched.map(m => m.name).join('・')}」を登録しました` : '食材は見つかりませんでした');
+      showToast(
+        (matched.length ? `「${matched.map(m => m.name).join('・')}」を登録しました` : '食材は見つかりませんでした') +
+        '（※確認画面を使うにはGASを新しいバージョンで再デプロイしてください）'
+      );
     } catch (err) {
       setSyncState('error', 'レシート解析エラー: ' + err.message);
       showToast('レシート解析に失敗: ' + err.message);
@@ -2917,7 +2921,8 @@
     const regCameraReceiptBtn = document.getElementById('regCameraReceiptBtn');
     if (regCameraReceiptBtn) {
       regCameraReceiptBtn.addEventListener('click', () => {
-        closeModalWithHistory('registerSheetBackdrop');
+        if (regBackdrop) regBackdrop.hidden = true;
+        updateBodyScrollLock();
         const fileEl = document.getElementById('receiptFileInput');
         if (fileEl) fileEl.click();
       });
@@ -3151,6 +3156,19 @@
       if (titleEl) titleEl.textContent = '✏️ レシピを編集';
       const submitEl = document.getElementById('regSubmitBtn');
       if (submitEl) submitEl.textContent = 'この内容で保存';
+
+      // 既存の料理写真があればプレビューに表示
+      registerPhotoDataUrl = '';
+      const wrap = document.getElementById('registerPhotoPreviewWrap');
+      const img = document.getElementById('registerPhotoPreview');
+      const info = resolveRecipePhotoInfo(recipe);
+      if (wrap && img && info.src) {
+        img.src = info.src;
+        wrap.hidden = false;
+      } else if (wrap) {
+        wrap.hidden = true;
+      }
+
       switchRegisterTab('recipe');
       regBackdrop.hidden = false;
       updateBodyScrollLock();
