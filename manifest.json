@@ -1,7 +1,7 @@
 {
   "id": "/fridge-recipe-sync-test/",
-  "name": "冷蔵庫・レシピ・買い物 統合アプリ（テスト版）",
-  "short_name": "冷蔵庫(試)",
+  "name": "おいしかったレシピ帳 × 冷蔵庫",
+  "short_name": "レシピ帳",
   "description": "冷蔵庫の在庫（あり／なし）・レシピ照合・Google ToDo買い物リストを1画面でシームレスに連携するPWA",
   "start_url": "./",
   "scope": "./",

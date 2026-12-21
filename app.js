@@ -44,6 +44,9 @@
   ].join('\n');
 
   const GEMINI_RECEIPT_SKILL_PROMPT = [
+    '【自動起動トリガー】',
+    'ユーザーからレシート画像（レシートの写真・スクリーンショット・購入明細）が送信されたら、追加の指示がなくても必ずこの手順を自動で実行すること。',
+    '',
     '添付したレシート画像から「冷蔵庫やキッチンで管理する食材・調味料だけ」を抽出してください。',
     '',
     '【必ず除外するもの】',
@@ -912,9 +915,16 @@
   }
 
   function splitVoiceItems(transcript) {
-    return String(transcript || '')
-      .replace(/[。．！!？?]/g, '')
-      .split(/[、,・\/\s\u3000]+|と(?=(?!う|く|ま|も|り))/g)
+    const cleaned = String(transcript || '').replace(/[。．！!？?]/g, '').trim();
+    if (!cleaned) return [];
+
+    // レシートスキル出力（読点・カンマ・改行・中黒区切り）の場合は「と」で分割しない（「さといも」「とまと」等の誤分割防止）
+    const hasDelimiter = /[、,・\/\n\r]/.test(cleaned);
+    const parts = hasDelimiter
+      ? cleaned.split(/[、,・\/\n\r\u3000]+/)
+      : cleaned.split(/[\s\u3000]+|と(?=(?:[^\s]|$))/g);
+
+    return parts
       .map(s => stripTaskActionSuffix(s).trim())
       .filter(Boolean);
   }
@@ -2490,7 +2500,7 @@
         const wrap = document.getElementById('registerPhotoPreviewWrap');
         if (wrap) wrap.hidden = true;
         closeModalWithHistory('registerSheetBackdrop');
-        showToast(`「${newRecipe.title}」をテストアプリに追加しました`);
+        showToast(`「${newRecipe.title}」をレシピ帳に登録しました`);
       });
     }
 
