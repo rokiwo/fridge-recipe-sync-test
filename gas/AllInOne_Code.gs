@@ -1,6 +1,6 @@
 // ==========================================================================
 // 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ (All-in-One GAS)
-// Model: gemini-helium (v2.0.1-helium)
+// Model: gemini-helium (v2.0.2-helium / 40 calls/day limit)
 // ==========================================================================
 
 /**
@@ -11,8 +11,8 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '2.0.1-helium';
-const DAILY_AI_LIMIT = 70;
+const APP_VERSION = '2.0.2-helium';
+const DAILY_AI_LIMIT = 40;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
 const DEFAULT_RECIPE_FOLDER_ID = '1KIFa8SbU5iCY3l-qWB0KE5dlpeeINkw1';
@@ -1232,7 +1232,7 @@ function loadRecipesReadOnly_(forceRefresh) {
 /**
  * 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ
  * ファイル: GeminiService.gs
- * 役割: Gemini API 連携（1日70回ストッパー付き）
+ * 役割: Gemini API 連携（1日40回ストッパー付き）
  *   1. ペアカレ完了タスクからの食材・調味料自動判別＆マスタ育成
  *   2. レシート画像からの定番食材抽出（空マスタ対応・不要品目自動除外）
  *   3. 音声の自然文コマンド分解（消費・購入・買い物追加を同時処理）
@@ -1273,7 +1273,7 @@ function getAiUsageStatus_() {
 }
 
 /**
- * 1日70回ストッパー（2人共有でサーバー側一括管理・日本時間0時自動リセット）
+ * 1日40回ストッパー（2人共有でサーバー側一括管理・日本時間0時自動リセット）
  */
 function consumeAiQuota_() {
   const lock = LockService.getScriptLock();

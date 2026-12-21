@@ -268,62 +268,21 @@
 
         <div class="skill-prompt-section">
           <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
-          <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 70回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v29</strong></p>
+          <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 40回</p>
+          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v30</strong></p>
         </div>
 
         <div class="skill-prompt-section">
           <h3 class="recipe-section-title" style="margin-top:16px;">✨ Gemini用 レシピ作成＆アレンジ スキルプロンプト</h3>
           <p class="field-help">
-            元の「おいしかったレシピ帳」互換（<code># [レシピ帳]</code> 形式）。Gemini の Gem / スキルに貼ると、レシピ作成・URLアレンジ・余り食材アレンジが \$0 で使えます。
+            元の「おいしかったレシピ帳」互換（<code># [レシピ帳]</code> 形式）。Gemini の Gem / スキルに貼ると、レシピ作成・URLアレンジ・余り食材アレンジが無料で使えます。
           </p>
           <textarea id="geminiSkillPromptText" class="ai-prompt-box" style="min-height:130px;" readonly></textarea>
           <button type="button" class="btn-secondary full" id="copyGeminiSkillBtn">📋 レシピ用スキルプロンプトをコピー</button>
         </div>
 
         <div class="skill-prompt-section">
-          <h3 class="recipe-section-title" style="margin-top:8px;">🧊 冷蔵庫の中身・初期設定（<span id="segAllCount">0</span>品目）</h3>
-          <p class="field-help" style="margin-bottom:8px;">
-            緑が<strong>「あり」</strong>、グレーが<strong>「なし」</strong>。連続タップでまとめて保存されます。
-          </p>
-          <div class="fridge-filter-row">
-            <div class="search-wrap" style="flex:1;">
-              <span class="search-icon" aria-hidden="true">🔍</span>
-              <input type="search" id="settingsFridgeSearchInput" class="text-input search-input" placeholder="全品目から検索" autocomplete="off" />
-            </div>
-            <div class="kind-pills" id="settingsFridgeTypeFilter">
-              <button type="button" class="kind-pill active" data-kind="all">全て</button>
-              <button type="button" class="kind-pill" data-kind="food">食材</button>
-              <button type="button" class="kind-pill" data-kind="seasoning">調味</button>
-            </div>
-          </div>
-          <div id="restockGrid" class="fridge-categories"></div>
-
-          <form id="addMasterForm" class="add-master-card">
-            <div class="add-master-title">＋ マスタにない定番食材・調味料を新規追加</div>
-            <div class="add-master-row">
-              <input type="text" id="newMasterName" class="text-input" placeholder="例：ごぼう、オイスターソース" required />
-              <select id="newMasterCategory" class="text-input select-cat">
-                <option value="肉・魚">肉・魚</option>
-                <option value="野菜・きのこ" selected>野菜・きのこ</option>
-                <option value="乳製品・卵">乳製品・卵</option>
-                <option value="豆腐・加工品">豆腐・加工品</option>
-                <option value="主食・乾物">主食・乾物</option>
-                <option value="調味料">調味料</option>
-              </select>
-            </div>
-            <button type="submit" class="btn-primary full">定番マスタに追加して「あり」にする</button>
-          </form>
-        </div>
-
-        <div class="skill-prompt-section">
-          <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
-          <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 70回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v29</strong></p>
-        </div>
-
-        <div class="skill-prompt-section">
-          <h3 class="recipe-section-title" style="margin-top:14px;">🧾 Gemini用 レシート読取スキルプロンプト（\$0方式）</h3>
+          <h3 class="recipe-section-title" style="margin-top:14px;">🧾 Gemini用 レシート読取スキルプロンプト（無料方式）</h3>
           <p class="field-help">
             レシート画像を普段の Gemini アプリ（無料）に渡し、出力をコピーして冷蔵庫タブの「📋 貼付登録」を押すと、在庫「あり」更新＋タスク自動完了まで無料で完了します。
           </p>
