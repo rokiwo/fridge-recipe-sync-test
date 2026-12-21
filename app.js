@@ -1006,7 +1006,28 @@
     }
   }
 
-  function handleFridgeVoiceResult(transcript) {
+  function guessIngredientCategory(name) {
+    const s = String(name || '');
+    if (/ソース|たれ|タレ|オイル|油|だし|ダシ|スープ|酢|ポン酢|つゆ|味噌|みそ|しょうゆ|醤油|みりん|酒|砂糖|塩|こしょう|胡椒|粉|マヨ|ケチャップ|ドレッシング|ごま|ゴマ|わさび|からし|七味|スパイス|ハーブ|コンソメ|コチュジャン|豆板醤/.test(s)) {
+      return '調味料';
+    }
+    if (/肉|豚|鶏|牛|ささみ|ひき|挽き|鮭|さけ|サケ|サバ|さば|魚|マグロ|えび|海老|いか|たこ|タコ|貝|あさり|しらす|明太|たらこ|ツナ/.test(s)) {
+      return '肉・魚';
+    }
+    if (/卵|たまご|牛乳|ミルク|チーズ|バター|ヨーグルト|クリーム/.test(s)) {
+      return '乳製品・卵';
+    }
+    if (/豆腐|厚揚げ|油揚げ|納豆|ベーコン|ウインナー|ソーセージ|ハム|ちくわ|かまぼこ|カニカマ|こんにゃく/.test(s)) {
+      return '豆腐・加工品';
+    }
+    if (/米|パン|うどん|そば|パスタ|スパゲッティ|麺|ラーメン|海苔|のり|昆布|わかめ|ひじき|春雨/.test(s)) {
+      return '主食・乾物';
+    }
+    return '野菜・きのこ';
+  }
+
+  function handleFridgeVoiceResult(transcript, options = {}) {
+    const autoCreateMaster = Boolean(options.autoCreateMaster);
     const parts = splitVoiceItems(transcript);
     const matchedIds = [];
     const matchedNames = [];
@@ -1040,7 +1061,7 @@
     });
 
     if (matchedIds.length === 0 && unmatched.length === 0) {
-      showToast('音声を認識できませんでした');
+      showToast('食材を読み取れませんでした');
       return;
     }
 
@@ -1053,7 +1074,6 @@
           item.status = 'あり';
           item.updatedAt = now;
           openFridgeCats.add(item.category);
-          // タスク完了済みの食材は completeTask 側で在庫「あり」更新されるため二重送信を回避
           if (!completedIds.has(id)) {
             queueStockUpdate(item.id, 'あり');
           }
@@ -1063,20 +1083,26 @@
       renderAll();
     }
 
+    // レシート貼付時は、未登録の食材・調味料も自動でカテゴリ判定してマスタ作成＋「あり」登録
+    if (autoCreateMaster && unmatched.length > 0) {
+      unmatched.forEach(u => handleAddMasterItem(u, guessIngredientCategory(u)));
+      const doneText = completedTaskNames.length > 0 ? `（タスク完了: ${completedTaskNames.join('・')}）` : '';
+      showToast(`登録完了: ${matchedNames.concat(unmatched).join('・')}${doneText}`);
+      return;
+    }
+
     const doneText = completedTaskNames.length > 0 ? `（タスク完了: ${completedTaskNames.join('・')}）` : '';
     if (matchedIds.length === 0 && unmatched.length > 0) {
-      const firstUnmatched = unmatched[0];
       showToast(
         `未登録: 「${unmatched.join('・')}」`,
         null,
         {
           label: 'マスタに追加',
           onClick: () => {
-            unmatched.forEach(u => handleAddMasterItem(u, '野菜・きのこ'));
+            unmatched.forEach(u => handleAddMasterItem(u, guessIngredientCategory(u)));
           }
         }
       );
-      if (firstUnmatched) return;
     } else if (unmatched.length > 0) {
       showToast(
         `「${matchedNames.join('・')}」をありに登録${doneText}／未登録: ${unmatched.join('・')}`,
@@ -1084,12 +1110,12 @@
         {
           label: '未登録も追加',
           onClick: () => {
-            unmatched.forEach(u => handleAddMasterItem(u, '野菜・きのこ'));
+            unmatched.forEach(u => handleAddMasterItem(u, guessIngredientCategory(u)));
           }
         }
       );
     } else {
-      showToast(`音声で「${matchedNames.join('・')}」を「あり」に登録${doneText}`);
+      showToast(`「${matchedNames.join('・')}」を「あり」に登録${doneText}`);
     }
   }
 
@@ -2300,10 +2326,65 @@
     const regPhotoInput = document.getElementById('registerPhotoInput');
     const regForm = document.getElementById('registerRecipeForm');
 
+    const regTabRecipeBtn = document.getElementById('regTabRecipeBtn');
+    const regTabFoodBtn = document.getElementById('regTabFoodBtn');
+    const regPanelRecipe = document.getElementById('regPanelRecipe');
+    const regPanelFood = document.getElementById('regPanelFood');
+    const switchRegisterTab = (tab) => {
+      const isFood = tab === 'food';
+      if (regTabRecipeBtn) regTabRecipeBtn.classList.toggle('active', !isFood);
+      if (regTabFoodBtn) regTabFoodBtn.classList.toggle('active', isFood);
+      if (regPanelRecipe) regPanelRecipe.hidden = isFood;
+      if (regPanelFood) regPanelFood.hidden = !isFood;
+    };
+    if (regTabRecipeBtn) regTabRecipeBtn.addEventListener('click', () => switchRegisterTab('recipe'));
+    if (regTabFoodBtn) regTabFoodBtn.addEventListener('click', () => switchRegisterTab('food'));
+
     if (openRegisterBtn && regBackdrop) {
       openRegisterBtn.addEventListener('click', () => {
+        // 冷蔵庫・買い物タブから開いたら「食材登録」、レシピ系タブから開いたら「レシピ登録」を初期表示
+        switchRegisterTab((currentTab === 'fridge' || currentTab === 'shopping') ? 'food' : 'recipe');
         regBackdrop.hidden = false;
         pushModalHistory('register');
+      });
+    }
+
+    const regPasteFoodBtn = document.getElementById('regPasteFoodBtn');
+    if (regPasteFoodBtn) {
+      regPasteFoodBtn.addEventListener('click', async () => {
+        let text = '';
+        try {
+          text = await navigator.clipboard.readText();
+        } catch {
+          showToast('下の入力欄に長押しで貼り付けてください');
+          return;
+        }
+        text = String(text || '').trim();
+        if (!text) { showToast('クリップボードが空です'); return; }
+        handleFridgeVoiceResult(text, { autoCreateMaster: true });
+        closeModalWithHistory('registerSheetBackdrop');
+      });
+    }
+
+    const regVoiceFoodBtn = document.getElementById('regVoiceFoodBtn');
+    if (regVoiceFoodBtn) {
+      regVoiceFoodBtn.addEventListener('click', () => {
+        startVoiceInput(regVoiceFoodBtn, (transcript) => {
+          handleFridgeVoiceResult(transcript, { autoCreateMaster: false });
+        });
+      });
+    }
+
+    const regManualFoodForm = document.getElementById('regManualFoodForm');
+    if (regManualFoodForm) {
+      regManualFoodForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const input = document.getElementById('regManualFoodInput');
+        const text = (input ? input.value : '').trim();
+        if (!text) return;
+        input.value = '';
+        handleFridgeVoiceResult(text, { autoCreateMaster: true });
+        closeModalWithHistory('registerSheetBackdrop');
       });
     }
     if (closeRegisterBtn && regBackdrop) {
@@ -2360,7 +2441,7 @@
           showToast('クリップボードが空です');
           return;
         }
-        handleFridgeVoiceResult(text);
+        handleFridgeVoiceResult(text, { autoCreateMaster: true });
       });
     }
 
