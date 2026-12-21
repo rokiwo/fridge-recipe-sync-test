@@ -6,7 +6,8 @@
   // ============================================================
   const STORAGE_KEYS = {
     SETTINGS: 'fridgeSync.settings.v1',
-    CACHE: 'fridgeSync.cache.v1'
+    CACHE: 'fridgeSync.cache.v1',
+    PHOTO_CACHE: 'fridgeSync.photos.v1'
   };
 
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzfYYspQG0LhzXlICqpn4-CHUOtJBpO-95k53GMiHKZcr48U9NN6eIzi7mbDWBe1Lme3g/exec';
@@ -178,6 +179,111 @@
   let toastUndoHandler = null;
   let toastAltHandler = null;
   let activeRecipeId = null;
+  let registerPhotoDataUrl = '';
+  let photoCache = loadPhotoCache();
+  let isHydratingPhotos = false;
+
+  function loadPhotoCache() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.PHOTO_CACHE);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function savePhotoCache() {
+    try {
+      // 容量圧迫を防ぐため最新30枚程度に制限
+      const keys = Object.keys(photoCache);
+      if (keys.length > 35) {
+        keys.slice(0, keys.length - 35).forEach(k => delete photoCache[k]);
+      }
+      localStorage.setItem(STORAGE_KEYS.PHOTO_CACHE, JSON.stringify(photoCache));
+    } catch {
+      // quota exceeded: ignore
+    }
+  }
+
+  function resolveRecipePhotoInfo(recipe) {
+    const url = String((recipe && recipe.photoUrl) || '').trim();
+    const fid = String((recipe && recipe.photoFileId) || '').trim();
+    if (url && (url.startsWith('data:image/') || url.startsWith('https://') || url.startsWith('http://'))) {
+      return { src: url, gasFileId: '' };
+    }
+    const id = fid || (url.startsWith('gas-photo://') ? url.replace('gas-photo://', '') : '');
+    if (id) {
+      return { src: photoCache[id] || '', gasFileId: id };
+    }
+    return { src: '', gasFileId: '' };
+  }
+
+  function renderPhotoBoxHtml(recipe, cls) {
+    const info = resolveRecipePhotoInfo(recipe);
+    const emoji = escapeHtml(recipe.emoji || '🍳');
+    if (info.src) {
+      return `<div class="${cls}"><img src="${escapeHtml(info.src)}" alt="${escapeHtml(recipe.title)}" loading="lazy" /></div>`;
+    }
+    if (info.gasFileId) {
+      return `<div class="${cls}"><img data-gas-photo-id="${escapeHtml(info.gasFileId)}" data-emoji="${emoji}" alt="${escapeHtml(recipe.title)}" style="display:none;" /><span class="photo-fallback">${emoji}</span></div>`;
+    }
+    return `<div class="${cls}">${emoji}</div>`;
+  }
+
+  async function hydrateVisiblePhotos() {
+    if (isHydratingPhotos || !isLiveMode()) return;
+    const imgs = [...document.querySelectorAll('img[data-gas-photo-id]')].filter(el => {
+      const fid = el.getAttribute('data-gas-photo-id');
+      return fid && !el.getAttribute('src');
+    });
+    if (imgs.length === 0) return;
+
+    // すでにキャッシュにあるものを即時反映
+    const missingIds = [];
+    imgs.forEach(img => {
+      const fid = img.getAttribute('data-gas-photo-id');
+      if (photoCache[fid]) {
+        applyPhotoToElement(img, photoCache[fid]);
+      } else if (!missingIds.includes(fid)) {
+        missingIds.push(fid);
+      }
+    });
+    if (missingIds.length === 0) return;
+
+    isHydratingPhotos = true;
+    try {
+      for (let i = 0; i < missingIds.length; i += 8) {
+        const chunk = missingIds.slice(i, i + 8);
+        try {
+          const resp = await apiGet('photos', { ids: chunk.join(',') });
+          const map = (resp && resp.photos) || {};
+          let updated = false;
+          Object.entries(map).forEach(([fid, dataUrl]) => {
+            if (dataUrl) {
+              photoCache[fid] = dataUrl;
+              updated = true;
+              document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
+                applyPhotoToElement(el, dataUrl);
+              });
+            }
+          });
+          if (updated) savePhotoCache();
+        } catch {
+          // テストGAS未更新(action=photos未対応)でもエラー停止させない
+          break;
+        }
+      }
+    } finally {
+      isHydratingPhotos = false;
+    }
+  }
+
+  function applyPhotoToElement(imgEl, dataUrl) {
+    imgEl.src = dataUrl;
+    imgEl.style.display = 'block';
+    const fb = imgEl.parentElement && imgEl.parentElement.querySelector('.photo-fallback');
+    if (fb) fb.style.display = 'none';
+  }
 
   // ============================================================
   // 設定・キャッシュ読み書き
@@ -993,16 +1099,24 @@
     const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
     const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `不足${missing.length}品`;
     const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
+    const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
+    const fav = recipe.isFavorite ? ' ❤️' : '';
 
     const card = document.createElement('article');
     card.className = 'recipe-card';
     card.addEventListener('click', () => openRecipeSheet(recipe));
     card.innerHTML = `
-      <div class="recipe-card-top">
-        <h4 class="recipe-card-title">${escapeHtml(recipe.emoji || '🍳')} ${escapeHtml(recipe.title)}</h4>
-        <span class="status-tag ${kind}">${tagText}</span>
+      <div class="recipe-card-inner">
+        ${renderPhotoBoxHtml(recipe, 'recipe-thumb')}
+        <div class="recipe-card-main">
+          <div class="recipe-card-top">
+            <h4 class="recipe-card-title">${escapeHtml(recipe.title)}${fav}</h4>
+            <span class="status-tag ${kind}">${tagText}</span>
+          </div>
+          <div class="recipe-meta">${escapeHtml(metaParts.join(' ・ '))}</div>
+          ${stars ? `<div class="recipe-stars">${stars}</div>` : ''}
+        </div>
       </div>
-      <div class="recipe-meta">${escapeHtml(metaParts.join(' ・ '))}</div>
     `;
 
     if (missing.length > 0) {
@@ -1068,6 +1182,7 @@
     if (ready.length === 0 && almost.length === 0) {
       container.innerHTML = `<div class="empty-state">今すぐ作れる・あと1品のレシピはまだありません。<br>下の「レシピ一覧をすべて見る」から全レシピを確認できます。</div>`;
     }
+    setTimeout(hydrateVisiblePhotos, 50);
   }
 
   function renderCatalogTab() {
@@ -1119,6 +1234,7 @@
     filtered
       .map(evaluateRecipe)
       .forEach(entry => container.appendChild(createRecipeCardElement(entry, activeTaskNorms)));
+    setTimeout(hydrateVisiblePhotos, 50);
   }
 
   function renderFridgeTab() {
@@ -1309,8 +1425,17 @@
       ? `<h3 class="recipe-section-title">作り方</h3><ol style="margin:6px 0 0;padding-left:18px;font-size:0.88rem;">${recipe.steps.map(s => `<li style="margin-bottom:5px">${escapeHtml(s)}</li>`).join('')}</ol>`
       : '';
 
+    const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
+    const fav = recipe.isFavorite ? ' ❤️ お気に入り' : '';
+    const memoHtml = recipe.memo
+      ? `<div class="recipe-memo-box">📝 ${escapeHtml(recipe.memo)}</div>`
+      : '';
+
     body.innerHTML = `
-      <div class="recipe-meta" style="margin-bottom:10px">${escapeHtml([recipe.category, recipe.cookTime, recipe.servings].filter(Boolean).join(' ・ '))}</div>
+      ${renderPhotoBoxHtml(recipe, 'recipe-hero')}
+      <div class="recipe-meta" style="margin-bottom:4px">${escapeHtml([recipe.category, recipe.cookTime, recipe.servings].filter(Boolean).join(' ・ '))}${fav}</div>
+      ${stars ? `<div class="recipe-stars" style="font-size:0.9rem;margin-bottom:8px;">${stars}</div>` : ''}
+      ${memoHtml}
       <div>${ingListHtml}</div>
       ${stepsHtml}
       <div style="margin-top:16px">
@@ -1318,6 +1443,7 @@
       </div>
       <div id="cookedCheckContainer" hidden></div>
     `;
+    setTimeout(hydrateVisiblePhotos, 30);
 
     document.getElementById('showCookedCheckBtn').addEventListener('click', () => {
       const wrap = document.getElementById('cookedCheckContainer');
@@ -1643,6 +1769,87 @@
     if (catalogSearch) catalogSearch.addEventListener('input', renderCatalogTab);
     const openCatalogBtn = document.getElementById('openCatalogBtn');
     if (openCatalogBtn) openCatalogBtn.addEventListener('click', () => switchTab('catalog'));
+
+    const openRegisterBtn = document.getElementById('openRegisterBtn');
+    const regBackdrop = document.getElementById('registerSheetBackdrop');
+    const closeRegisterBtn = document.getElementById('closeRegisterSheetBtn');
+    const regPhotoInput = document.getElementById('registerPhotoInput');
+    const regForm = document.getElementById('registerRecipeForm');
+
+    if (openRegisterBtn && regBackdrop) {
+      openRegisterBtn.addEventListener('click', () => {
+        regBackdrop.hidden = false;
+      });
+    }
+    if (closeRegisterBtn && regBackdrop) {
+      closeRegisterBtn.addEventListener('click', () => { regBackdrop.hidden = true; });
+    }
+    if (regBackdrop) {
+      regBackdrop.addEventListener('click', e => {
+        if (e.target.id === 'registerSheetBackdrop') regBackdrop.hidden = true;
+      });
+    }
+    if (regPhotoInput) {
+      regPhotoInput.addEventListener('change', async e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          const { base64, mimeType } = await compressImageToBase64(file, 900, 0.78);
+          registerPhotoDataUrl = `data:${mimeType};base64,${base64}`;
+          const wrap = document.getElementById('registerPhotoPreviewWrap');
+          const img = document.getElementById('registerPhotoPreview');
+          if (img && wrap) {
+            img.src = registerPhotoDataUrl;
+            wrap.hidden = false;
+          }
+        } catch (err) {
+          showToast('写真の読み込みに失敗: ' + err.message);
+        }
+      });
+    }
+    if (regForm) {
+      regForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const raw = document.getElementById('registerJsonInput').value.trim();
+        if (!raw) return;
+
+        let parsed = null;
+        try {
+          const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+          parsed = JSON.parse(cleaned);
+        } catch {
+          parsed = { title: raw.slice(0, 60), category: '主菜', cookTime: '', ingredients: [], steps: [] };
+        }
+
+        const newRecipe = {
+          id: 'local-' + Date.now(),
+          title: String(parsed.title || '無題のレシピ').trim(),
+          emoji: String(parsed.emoji || '🍳'),
+          category: String(parsed.category || '主菜'),
+          cookTime: String(parsed.cookTime || ''),
+          servings: String(parsed.servings || '2人分'),
+          rating: Number(parsed.rating || 5),
+          isFavorite: Boolean(parsed.isFavorite),
+          tags: Array.isArray(parsed.tags) ? parsed.tags : [],
+          ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients : [],
+          steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+          memo: String(parsed.memo || ''),
+          photoUrl: registerPhotoDataUrl || String(parsed.photoUrl || ''),
+          photoFileId: '',
+          savedAt: new Date().toISOString()
+        };
+
+        state.recipes.unshift(newRecipe);
+        saveCache();
+        renderAll();
+        registerPhotoDataUrl = '';
+        regForm.reset();
+        const wrap = document.getElementById('registerPhotoPreviewWrap');
+        if (wrap) wrap.hidden = true;
+        if (regBackdrop) regBackdrop.hidden = true;
+        showToast(`「${newRecipe.title}」をテストアプリに追加しました`);
+      });
+    }
 
     document.getElementById('quickAddForm').addEventListener('submit', e => {
       e.preventDefault();

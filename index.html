@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,7 +21,7 @@
       <div class="header-left">
         <h1 class="app-title" id="headerTitle">レシピ</h1>
         <span class="mode-badge" id="modeBadge">デモ</span>
-        <span style="font-size:0.65rem;color:#a8a29e;font-weight:700;">v11</span>
+        <span style="font-size:0.65rem;color:#a8a29e;font-weight:700;">v12</span>
       </div>
       <div class="header-actions">
         <button class="icon-btn" id="syncBtn" title="今すぐ同期" aria-label="今すぐ同期">
@@ -56,16 +56,19 @@
         </button>
       </section>
 
-      <!-- タブ2：レシピ一覧（検索・カテゴリ絞り込み） -->
+      <!-- タブ2：レシピ一覧（検索・カテゴリ絞り込み・写真付き） -->
       <section class="tab-panel" id="tab-catalog" aria-label="レシピ一覧">
         <div class="catalog-controls">
-          <input
-            type="search"
-            id="catalogSearchInput"
-            class="text-input"
-            placeholder="レシピ名・材料名で検索（例：豚、スープ）"
-            autocomplete="off"
-          />
+          <div class="catalog-top-row">
+            <input
+              type="search"
+              id="catalogSearchInput"
+              class="text-input"
+              placeholder="レシピ名・材料名で検索（例：豚、スープ）"
+              autocomplete="off"
+            />
+            <button type="button" class="btn-primary btn-register" id="openRegisterBtn">＋ 登録</button>
+          </div>
           <div class="category-filter-bar" id="catalogCategoryBar"></div>
         </div>
         <div class="task-list-meta" id="catalogMeta"></div>
@@ -213,6 +216,36 @@
     </div>
   </div>
 
+  <!-- レシピ登録ボトムシート（テスト版・元のレシピ帳準拠のJSON貼り付け＋写真） -->
+  <div class="sheet-backdrop" id="registerSheetBackdrop" hidden>
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="registerSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2 id="registerSheetTitle" class="sheet-title">レシピ登録（テスト用）</h2>
+        <button class="icon-btn" id="closeRegisterSheetBtn" aria-label="閉じる">✕</button>
+      </div>
+      <div class="sheet-body">
+        <p class="field-help" style="margin-bottom:10px;">
+          元の「おいしかったレシピ帳」と同じ <strong>Gemini出力JSON</strong> を貼り付けてテスト追加できます（元の「レシピ集」フォルダは変更しません）。
+        </p>
+        <form id="registerRecipeForm" class="settings-form">
+          <label class="field-label">
+            料理写真（任意）
+            <input type="file" id="registerPhotoInput" accept="image/*" class="text-input" style="padding:8px;" />
+          </label>
+          <div id="registerPhotoPreviewWrap" class="reg-photo-preview" hidden>
+            <img id="registerPhotoPreview" src="" alt="料理写真プレビュー" />
+          </div>
+          <label class="field-label">
+            Gemini レシピ JSON（または料理タイトルだけ入力も可）
+            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:130px;margin:0;" placeholder='{"title":"豚キムチ炒め","category":"主菜","cookTime":"15分","ingredients":[{"name":"豚こま肉","amount":"200g"}],"steps":["炒める"]}'></textarea>
+          </label>
+          <button type="submit" class="btn-primary full">テストアプリに登録</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <!-- AIアレンジ（Phase 3 プレビュー）シート -->
   <div class="sheet-backdrop" id="aiSheetBackdrop" hidden>
     <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="aiSheetTitle">
@@ -253,7 +286,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

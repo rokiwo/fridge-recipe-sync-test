@@ -58,6 +58,14 @@ function doGet(e) {
       });
     }
 
+    if (action === 'photo') {
+      return jsonResponse_(getPhotoDataUrlById_(params.id || ''));
+    }
+
+    if (action === 'photos') {
+      return jsonResponse_(getPhotosBatchByIds_(params.ids || ''));
+    }
+
     if (action === 'recipes') {
       const force = params.refresh === '1' || params.rebuild === '1';
       const data = loadRecipesReadOnly_(force);
