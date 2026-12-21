@@ -228,6 +228,7 @@
   let registerPhotoDataUrl = '';
   let photoCache = loadPhotoCache();
   let isHydratingPhotos = false;
+  let hydrateQueued = false;
 
   function loadPhotoCache() {
     try {
@@ -240,14 +241,21 @@
 
   function savePhotoCache() {
     try {
-      // 容量圧迫を防ぐため最新30枚程度に制限
       const keys = Object.keys(photoCache);
-      if (keys.length > 35) {
-        keys.slice(0, keys.length - 35).forEach(k => delete photoCache[k]);
+      if (keys.length > 40) {
+        keys.slice(0, keys.length - 40).forEach(k => delete photoCache[k]);
       }
       localStorage.setItem(STORAGE_KEYS.PHOTO_CACHE, JSON.stringify(photoCache));
     } catch {
-      // quota exceeded: ignore
+      // 容量超過時は古いキャッシュを削ってメモリ保持は維持
+      try {
+        const keys = Object.keys(photoCache);
+        const trimmed = {};
+        keys.slice(Math.max(0, keys.length - 15)).forEach(k => { trimmed[k] = photoCache[k]; });
+        localStorage.setItem(STORAGE_KEYS.PHOTO_CACHE, JSON.stringify(trimmed));
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -276,8 +284,21 @@
     return `<div class="${cls}">${emoji}</div>`;
   }
 
+  function applyPhotoDataToDom(fid, dataUrl) {
+    if (!dataUrl) return;
+    photoCache[fid] = dataUrl;
+    document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
+      applyPhotoToElement(el, dataUrl);
+    });
+  }
+
   async function hydrateVisiblePhotos() {
-    if (isHydratingPhotos || !isLiveMode()) return;
+    if (!isLiveMode()) return;
+    if (isHydratingPhotos) {
+      hydrateQueued = true;
+      return;
+    }
+
     const imgs = [...document.querySelectorAll('img[data-gas-photo-id]')].filter(el => {
       const fid = el.getAttribute('data-gas-photo-id');
       return fid && !el.getAttribute('src');
@@ -297,30 +318,48 @@
     if (missingIds.length === 0) return;
 
     isHydratingPhotos = true;
+    hydrateQueued = false;
     try {
-      for (let i = 0; i < missingIds.length; i += 8) {
-        const chunk = missingIds.slice(i, i + 8);
+      // タイムアウト防止のため 5枚ずつバッチ取得（失敗しても break せず個別取得へフォールバック）
+      for (let i = 0; i < missingIds.length; i += 5) {
+        const chunk = missingIds.slice(i, i + 5);
+        let chunkOk = false;
         try {
           const resp = await apiGet('photos', { ids: chunk.join(',') });
           const map = (resp && resp.photos) || {};
           let updated = false;
-          Object.entries(map).forEach(([fid, dataUrl]) => {
-            if (dataUrl) {
-              photoCache[fid] = dataUrl;
+          chunk.forEach(fid => {
+            if (map[fid]) {
+              applyPhotoDataToDom(fid, map[fid]);
               updated = true;
-              document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
-                applyPhotoToElement(el, dataUrl);
-              });
             }
           });
           if (updated) savePhotoCache();
+          chunkOk = true;
         } catch {
-          // テストGAS未更新(action=photos未対応)でもエラー停止させない
-          break;
+          chunkOk = false;
+        }
+
+        // チャンク取得に失敗した分・返らなかった分は1枚ずつフォールバック取得
+        const stillMissing = chunkOk ? chunk.filter(fid => !photoCache[fid]) : chunk;
+        for (const fid of stillMissing) {
+          try {
+            const single = await apiGet('photo', { id: fid });
+            if (single && single.dataUrl) {
+              applyPhotoDataToDom(fid, single.dataUrl);
+              savePhotoCache();
+            }
+          } catch {
+            // 個別エラーはスキップして残りを続行
+          }
         }
       }
     } finally {
       isHydratingPhotos = false;
+      if (hydrateQueued) {
+        hydrateQueued = false;
+        setTimeout(hydrateVisiblePhotos, 80);
+      }
     }
   }
 
