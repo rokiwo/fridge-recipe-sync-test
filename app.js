@@ -551,10 +551,41 @@
     return data;
   }
 
-  async function apiPost(action, payload = {}, retryCount = 0) {
+  // POST 送信を必ず1本ずつ直列化し、連続タップ時の GAS ロック競合・ロールバックを完全に防ぐ
+  let postQueueChain = Promise.resolve();
+
+  function apiPost(action, payload = {}, retryCount = 0) {
+    const run = async () => {
+      const res = await fetch(settings.apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // GAS CORSプリフライト回避
+        body: JSON.stringify({
+          action,
+          passcode: settings.passcode,
+          ...payload
+        })
+      });
+      const data = await res.json();
+      if (data.status !== 'ok') {
+        const msg = String(data.message || 'API更新エラー');
+        if (retryCount < 2 && /ロック|lock|実行中/i.test(msg)) {
+          await new Promise(r => setTimeout(r, 900 + retryCount * 700));
+          return apiPostRaw_(action, payload, retryCount + 1);
+        }
+        throw new Error(msg);
+      }
+      return data;
+    };
+
+    const next = postQueueChain.then(run, run);
+    postQueueChain = next.catch(() => {});
+    return next;
+  }
+
+  async function apiPostRaw_(action, payload = {}, retryCount = 0) {
     const res = await fetch(settings.apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // GAS CORSプリフライト回避
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action,
         passcode: settings.passcode,
@@ -565,8 +596,8 @@
     if (data.status !== 'ok') {
       const msg = String(data.message || 'API更新エラー');
       if (retryCount < 2 && /ロック|lock|実行中/i.test(msg)) {
-        await new Promise(r => setTimeout(r, 1200 + retryCount * 800));
-        return apiPost(action, payload, retryCount + 1);
+        await new Promise(r => setTimeout(r, 900 + retryCount * 700));
+        return apiPostRaw_(action, payload, retryCount + 1);
       }
       throw new Error(msg);
     }
