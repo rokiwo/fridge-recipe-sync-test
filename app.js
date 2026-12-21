@@ -998,7 +998,7 @@
           completedTaskNames.push(matchingTask.title);
           completeShoppingTask(matchingTask.id);
         }
-      } else {
+      } else if (!unmatched.some(u => normalizeText(u) === normalizeText(p))) {
         unmatched.push(p);
       }
     });

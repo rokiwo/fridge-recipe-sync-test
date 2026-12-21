@@ -73,6 +73,9 @@ function extractReceiptIngredientsWithGemini_(base64Image, mimeType, masterItems
   }
 
   const masters = masterItems || getMasterItems_();
+  if (masters.length === 0) {
+    throw new Error('食材マスタが空です。まずは「＋ 登録 ＞ 🧊 食材・レシート」から定番食材を登録してください。');
+  }
   const masterListText = masters.map(function (m) {
     return m.id + ':' + m.name + (m.aliases.length ? '(' + m.aliases.join('/') + ')' : '');
   }).join('\n');
