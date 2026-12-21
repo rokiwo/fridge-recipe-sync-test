@@ -738,7 +738,15 @@
       } else {
         state.inventory = serverInventory;
       }
-      state.tasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
+      const serverTasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
+      if (pendingCompleteTasks.size > 0) {
+        state.tasks = serverTasks.map(t => {
+          const pend = pendingCompleteTasks.get(t.id);
+          return pend ? { ...t, completed: true, completedAt: pend.completedAt } : t;
+        });
+      } else {
+        state.tasks = serverTasks;
+      }
       state.taskListTitle = (boot.tasks && boot.tasks.taskListTitle) || '買い物リスト';
       if (boot.aiUsage) state.aiUsage = boot.aiUsage;
       if (boot.recipeExtensions) {
@@ -1326,11 +1334,34 @@
     }
   }
 
+  const pendingCompleteTasks = new Map();
+  let completeTasksFlushTimer = null;
+
+  function scheduleFlushCompleteTasks() {
+    clearTimeout(completeTasksFlushTimer);
+    completeTasksFlushTimer = setTimeout(flushCompleteTasksQueue, 650);
+  }
+
+  async function flushCompleteTasksQueue() {
+    if (pendingCompleteTasks.size === 0 || !isLiveMode()) return;
+    const entries = [...pendingCompleteTasks.values()];
+    pendingCompleteTasks.clear();
+    setSyncState('syncing', `${entries.length}件の買い物完了を保存中…`);
+    try {
+      await apiPost('bulkCompleteTasks', {
+        items: entries.map(e => ({ taskId: e.taskId, title: e.title }))
+      });
+      setSyncState('idle', '');
+    } catch (err) {
+      setSyncState('error', '買い物完了の保存エラー: ' + err.message);
+      showToast('一部の完了保存に失敗しました。更新ボタンで再同期してください');
+    }
+  }
+
   async function completeShoppingTask(taskId) {
     const task = state.tasks.find(t => t.id === taskId);
     if (!task) return;
 
-    const prevSnapshot = cloneObj({ inventory: state.inventory, tasks: state.tasks });
     task.completed = true;
     task.completedAt = new Date().toISOString();
 
@@ -1356,20 +1387,18 @@
     );
 
     if (!isLiveMode() || taskId.startsWith('tmp-')) return;
-    try {
-      await apiPost('completeTask', { taskId: task.id, title: task.title });
-    } catch (err) {
-      state.inventory = prevSnapshot.inventory;
-      state.tasks = prevSnapshot.tasks;
-      saveCache();
-      renderAll();
-      showToast('完了同期に失敗したため戻しました');
-    }
+    pendingCompleteTasks.set(task.id, {
+      taskId: task.id,
+      title: task.title,
+      completedAt: task.completedAt
+    });
+    scheduleFlushCompleteTasks();
   }
 
   async function reopenShoppingTask(taskId) {
     const task = state.tasks.find(t => t.id === taskId);
     if (!task) return;
+    pendingCompleteTasks.delete(taskId);
     task.completed = false;
     task.completedAt = '';
     saveCache();
@@ -1988,7 +2017,7 @@
     // 常に最新の state.recipes から参照
     const currentRecipe = state.recipes.find(r => r.id === recipe.id) || recipe;
     activeRecipeId = currentRecipe.id;
-    const { allItems } = evaluateRecipe(currentRecipe);
+    const { allItems, missingFood, missingSeasonings, missing } = evaluateRecipe(currentRecipe);
     document.getElementById('sheetRecipeTitle').textContent = `${currentRecipe.emoji || '🍳'} ${currentRecipe.title}`;
 
     const body = document.getElementById('sheetRecipeBody');
@@ -2042,6 +2071,27 @@
       ? `<div class="recipe-memo-box">📝 ${escapeHtml(currentRecipe.memo)}</div>`
       : '';
 
+    const activeNorms = getActiveTaskNorms();
+    const missingSummaryHtml = missing.length > 0
+      ? `
+        <div class="recipe-missing-summary">
+          <div class="recipe-missing-head">
+            <span>🛒 足りないもの（食材 ${missingFood.length}・調味料 ${missingSeasonings.length}）</span>
+          </div>
+          <div class="missing-badges" style="margin-top:6px;">
+            ${missing.map(m => {
+              const isAdded = (m.id && activeNorms.has(m.id)) || activeNorms.has(normalizeText(m.name));
+              const prefix = m.isSeasoning ? '調味:' : '';
+              return `<button type="button" class="missing-badge${m.isSeasoning ? ' season' : ''}${isAdded ? ' added' : ''}" data-summary-add-ing="${escapeHtml(m.name)}">${isAdded ? '✓ ' : '＋ '}${prefix}${escapeHtml(m.name)}</button>`;
+            }).join('')}
+          </div>
+          <button type="button" class="btn-secondary full" id="addAllMissingDetailBtn" style="margin-top:8px;min-height:34px;font-size:0.8rem;">
+            🛒 足りない${missing.length}品をまとめて買い物リストに追加
+          </button>
+        </div>
+      `
+      : `<div class="recipe-ready-banner">✅ 必要な食材・調味料はすべて揃っています！</div>`;
+
     body.innerHTML = `
       ${renderPhotoBoxHtml(currentRecipe, 'recipe-hero')}
       <div class="recipe-meta" style="margin-bottom:6px">${escapeHtml([currentRecipe.category, currentRecipe.cookTime, currentRecipe.servings].filter(Boolean).join(' ・ '))}</div>
@@ -2057,10 +2107,35 @@
         </div>
       </div>
       ${memoHtml}
+      ${missingSummaryHtml}
       <h3 class="recipe-section-title" style="margin-top:8px;">🧺 材料（タップで準備チェック）</h3>
       <div class="cook-ing-list">${ingListHtml}</div>
       ${stepsHtml}
     `;
+
+    // 足りないものサマリーからの個別／一括追加
+    body.querySelectorAll('[data-summary-add-ing]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const name = btn.getAttribute('data-summary-add-ing');
+        if (!name) return;
+        quickAddMissingToShopping(name);
+        btn.classList.add('added');
+        btn.textContent = btn.textContent.replace(/^＋ /, '✓ ');
+      });
+    });
+
+    const addAllMissingBtn = document.getElementById('addAllMissingDetailBtn');
+    if (addAllMissingBtn) {
+      addAllMissingBtn.addEventListener('click', () => {
+        missing.forEach(m => quickAddMissingToShopping(m.name));
+        body.querySelectorAll('[data-summary-add-ing]').forEach(b => {
+          b.classList.add('added');
+          b.textContent = b.textContent.replace(/^＋ /, '✓ ');
+        });
+        addAllMissingBtn.textContent = '✓ すべて買い物リストへ追加しました';
+        addAllMissingBtn.disabled = true;
+      });
+    }
 
     // ★評価 1タップ更新
     body.querySelectorAll('.rating-star-btn').forEach(btn => {

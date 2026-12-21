@@ -166,6 +166,16 @@ function handlePostAction_(body) {
     };
   }
 
+  // 4b. 複数ToDoタスクを一括完了 → 冷蔵庫「あり」を一括更新
+  if (action === 'bulkCompleteTasks') {
+    const bulkRes = bulkCompleteTasksAndSyncStock_(body.items || []);
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: bulkRes
+    };
+  }
+
   // 5. 完了済みタスクを未完了に戻す（誤タップ復元用）
   if (action === 'reopenTask') {
     const reopenRes = reopenTask_(body.taskId || '');

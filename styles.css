@@ -608,6 +608,31 @@ button, label, a {
   color: #e11d48;
 }
 
+.recipe-missing-summary {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0 10px;
+}
+
+.recipe-missing-head {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #9a3412;
+}
+
+.recipe-ready-banner {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  margin: 8px 0 10px;
+}
+
 .grid-card-body {
   padding: 8px 10px 10px;
   display: flex;

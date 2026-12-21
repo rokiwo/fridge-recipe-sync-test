@@ -1,6 +1,6 @@
 // ==========================================================================
 // 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ (All-in-One GAS)
-// Model: gemini-helium (v2.1.0-helium / 30 calls/day + shared recipe extensions)
+// Model: gemini-helium (v2.1.1-helium / bulk task complete + pagination)
 // ==========================================================================
 
 /**
@@ -11,7 +11,7 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '2.1.0-helium';
+const APP_VERSION = '2.1.1-helium';
 const DAILY_AI_LIMIT = 30;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
@@ -806,13 +806,22 @@ function listTasks_(includeCompleted, masterItems) {
   const taskList = getOrCreateTaskList_();
   const masters = masterItems || getMasterItems_();
 
-  const resp = Tasks.Tasks.list(taskList.id, {
-    showCompleted: Boolean(includeCompleted),
-    showHidden: Boolean(includeCompleted),
-    maxResults: 100
-  });
-
-  const rawItems = (resp && resp.items) ? resp.items : [];
+  const rawItems = [];
+  let pageToken = null;
+  for (let page = 0; page < 5; page++) {
+    const reqOpts = {
+      showCompleted: Boolean(includeCompleted),
+      showHidden: Boolean(includeCompleted),
+      maxResults: 100
+    };
+    if (pageToken) reqOpts.pageToken = pageToken;
+    const resp = Tasks.Tasks.list(taskList.id, reqOpts);
+    if (resp && Array.isArray(resp.items)) {
+      resp.items.forEach(function (it) { rawItems.push(it); });
+    }
+    pageToken = (resp && resp.nextPageToken) ? resp.nextPageToken : null;
+    if (!pageToken) break;
+  }
   const items = rawItems
     .filter(function (t) { return t && t.title && !t.deleted; })
     .map(function (t) {
@@ -957,6 +966,56 @@ function completeTaskAndSyncStock_(taskId, fallbackTitle) {
     completedAt: completedAt,
     matchedIngredient: matched ? { id: matched.id, name: matched.name, category: matched.category } : null,
     stockUpdated: stockResult ? stockResult.updated : []
+  };
+}
+
+/**
+ * 複数タスクを1回のAPI呼び出しで一括完了＋冷蔵庫「あり」一括反映（連続チェック高速化＆取りこぼし防止）
+ */
+function bulkCompleteTasksAndSyncStock_(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) {
+    return { completedCount: 0, stockUpdated: [] };
+  }
+  const taskList = getOrCreateTaskList_();
+  const masters = getMasterItems_();
+  const now = nowIso_();
+  const stockUpdates = [];
+  const completedIds = [];
+
+  list.forEach(function (entry) {
+    const taskId = String((entry && entry.taskId) || '').trim();
+    let title = String((entry && entry.title) || '').trim();
+    if (taskId) {
+      try {
+        const patched = Tasks.Tasks.patch(
+          { status: 'completed', completed: now },
+          taskList.id,
+          taskId
+        );
+        if (!title && patched && patched.title) title = patched.title;
+        completedIds.push(taskId);
+      } catch (err) {
+        Logger.log('一括完了スキップ (' + taskId + '): ' + err.message);
+      }
+    }
+    if (title) {
+      const matched = matchIngredientByText_(stripTaskActionSuffix_(title), masters) || matchIngredientByText_(title, masters);
+      if (matched) {
+        stockUpdates.push({
+          ingredientId: matched.id,
+          status: STOCK_STATUS.IN_STOCK,
+          updatedAt: now
+        });
+      }
+    }
+  });
+
+  const stockResult = stockUpdates.length > 0 ? bulkSetStockStatus_(stockUpdates, now) : { updated: [] };
+  return {
+    completedCount: completedIds.length,
+    completedIds: completedIds,
+    stockUpdated: stockResult.updated
   };
 }
 
@@ -1961,6 +2020,16 @@ function handlePostAction_(body) {
       status: 'ok',
       version: APP_VERSION,
       result: completeRes
+    };
+  }
+
+  // 4b. 複数ToDoタスクを一括完了 → 冷蔵庫「あり」を一括更新
+  if (action === 'bulkCompleteTasks') {
+    const bulkRes = bulkCompleteTasksAndSyncStock_(body.items || []);
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: bulkRes
     };
   }
 
