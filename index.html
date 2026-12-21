@@ -27,7 +27,7 @@
           <div class="header-title-row">
             <h1 class="app-title" id="headerTitle">レシピ一覧</h1>
             <span class="mode-badge" id="modeBadge">デモ</span>
-            <span class="ver-label">v17</span>
+            <span class="ver-label">v18</span>
           </div>
         </div>
       </div>
@@ -70,8 +70,22 @@
         <div id="catalogListContainer" class="recipe-grid-2col"></div>
       </section>
 
-      <!-- タブ2：作れるレシピ（1列見やすいカード） -->
+      <!-- タブ2：作れるレシピ（1列見やすいカード＋検索・絞り込み付き） -->
       <section class="tab-panel" id="tab-recipes" aria-label="作れるレシピ">
+        <div class="catalog-controls">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              id="readySearchInput"
+              class="text-input search-input"
+              placeholder="作れるレシピを料理名・材料で検索"
+              autocomplete="off"
+            />
+          </div>
+          <div class="category-filter-bar no-scrollbar" id="readyCategoryBar"></div>
+        </div>
+
         <div class="recipe-toolbar">
           <div class="summary-pills" id="recipeSummary"></div>
           <button class="btn-ai-pill" id="aiArrangeTopBtn">
@@ -270,23 +284,76 @@
     </div>
   </div>
 
-  <!-- レシピ登録ボトムシート（元の「おいしかったレシピ帳」完全準拠） -->
+  <!-- レシピ登録ボトムシート（元の「おいしかったレシピ帳」完全準拠フォーム） -->
   <div class="sheet-backdrop" id="registerSheetBackdrop" hidden>
-    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="registerSheetTitle">
+    <div class="bottom-sheet tall" role="dialog" aria-modal="true" aria-labelledby="registerSheetTitle">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
-        <h2 id="registerSheetTitle" class="sheet-title">Geminiでレシピ作成・登録</h2>
+        <h2 id="registerSheetTitle" class="sheet-title">🍳 レシピを登録（テスト用）</h2>
         <button class="icon-btn" id="closeRegisterSheetBtn" aria-label="閉じる">✕</button>
       </div>
       <div class="sheet-body">
-        <p class="field-help" style="margin-bottom:10px;">
-          元の「おいしかったレシピ帳」と同じ流れで使えます。<strong>①Geminiで作成 → ②コピー → ③「貼って即登録」</strong>（テスト版は元の「レシピ集」フォルダを変更しません）。
-        </p>
         <div class="fridge-action-row" style="margin-bottom:10px;">
-          <button type="button" class="btn-secondary" style="flex:1;font-size:0.82rem;" id="openGeminiForRecipeBtn">✨ Geminiを開く</button>
-          <button type="button" class="btn-primary" style="flex:1;font-size:0.82rem;" id="pasteRecipeClipboardBtn">📋 コピーを貼付</button>
+          <button type="button" class="btn-primary" style="flex:1.2;font-size:0.82rem;" id="pasteRecipeClipboardBtn">📋 コピーから自動入力</button>
+          <button type="button" class="btn-secondary" style="flex:0.8;font-size:0.82rem;" id="openGeminiForRecipeBtn">✨ Geminiを開く</button>
         </div>
+
+        <details style="margin-bottom:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:8px 10px;">
+          <summary style="font-size:0.78rem;font-weight:700;color:var(--text-muted);cursor:pointer;">手動でGemini出力（<code># [レシピ帳]</code>）を貼って読み込む</summary>
+          <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:95px;margin:8px 0 6px;" placeholder="# [レシピ帳] 豚キムチ炒め&#10;カテゴリ: 主菜&#10;[材料]&#10;- 豚こま肉 | 200g&#10;[作り方]&#10;1. 炒める"></textarea>
+          <button type="button" class="btn-secondary full" id="parseManualTextBtn" style="min-height:36px;font-size:0.8rem;">この内容を下のフォームへ反映</button>
+        </details>
+
         <form id="registerRecipeForm" class="settings-form">
+          <div class="fridge-action-row">
+            <label class="field-label" style="width:72px;flex:none;">
+              絵文字
+              <input type="text" id="regEmoji" class="text-input" value="🍳" style="text-align:center;" />
+            </label>
+            <label class="field-label" style="flex:1;">
+              料理名 *
+              <input type="text" id="regTitle" class="text-input" placeholder="例：豚こまとキャベツの甘辛炒め" required />
+            </label>
+          </div>
+
+          <div class="fridge-action-row">
+            <label class="field-label" style="flex:1;">
+              カテゴリ
+              <select id="regCategory" class="text-input">
+                <option value="主菜">主菜</option>
+                <option value="副菜">副菜</option>
+                <option value="汁物">汁物</option>
+                <option value="ご飯・麺">ご飯・麺</option>
+                <option value="スイーツ">スイーツ</option>
+              </select>
+            </label>
+            <label class="field-label" style="flex:1;">
+              調理時間
+              <input type="text" id="regCookTime" class="text-input" placeholder="15分" />
+            </label>
+            <label class="field-label" style="flex:0.9;">
+              人数
+              <input type="text" id="regServings" class="text-input" placeholder="2人分" value="2人分" />
+            </label>
+          </div>
+
+          <div class="fridge-action-row" style="align-items:center;">
+            <label class="field-label" style="flex:1;">
+              評価（★1〜5）
+              <select id="regRating" class="text-input">
+                <option value="5" selected>★★★★★ (5)</option>
+                <option value="4">★★★★☆ (4)</option>
+                <option value="3">★★★☆☆ (3)</option>
+                <option value="2">★★☆☆☆ (2)</option>
+                <option value="1">★☆☆☆☆ (1)</option>
+              </select>
+            </label>
+            <label class="cooked-check-item" style="margin-top:20px;padding:0 6px;">
+              <input type="checkbox" id="regFavorite" />
+              <span>❤️ お気に入り</span>
+            </label>
+          </div>
+
           <label class="field-label">
             料理写真（任意）
             <input type="file" id="registerPhotoInput" accept="image/*" class="text-input" style="padding:8px;" />
@@ -294,12 +361,35 @@
           <div id="registerPhotoPreviewWrap" class="reg-photo-preview" hidden>
             <img id="registerPhotoPreview" src="" alt="料理写真プレビュー" />
           </div>
+
           <label class="field-label">
-            Gemini 出力（<code># [レシピ帳] ...</code> または JSON）
-            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:150px;margin:0;" placeholder="# [レシピ帳] 豚キムチ炒め&#10;カテゴリ: 主菜&#10;調理時間: 15分&#10;[材料]&#10;- 豚こま肉 | 200g&#10;[作り方]&#10;1. 炒める"></textarea>
+            材料（1行1品：`食材名 | 分量`）
+            <textarea id="regIngredients" class="ai-prompt-box" style="min-height:95px;margin:0;" placeholder="豚こま肉 | 200g&#10;キャベツ | 1/4玉&#10;[A] しょうゆ | 大さじ2"></textarea>
           </label>
-          <button type="submit" class="btn-primary full">テストアプリに登録</button>
-          <a href="https://rokiwo.github.io/oishikatta-recipe-book/" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:0.82rem;">本番「おいしかったレシピ帳」を開く ↗</a>
+
+          <label class="field-label">
+            作り方（1行1ステップ）
+            <textarea id="regSteps" class="ai-prompt-box" style="min-height:95px;margin:0;" placeholder="1. 具材を食べやすく切る。&#10;2. フライパンで炒めて味付けする。"></textarea>
+          </label>
+
+          <div class="fridge-action-row">
+            <label class="field-label" style="flex:1;">
+              タグ（カンマ区切り）
+              <input type="text" id="regTags" class="text-input" placeholder="時短, 定番" />
+            </label>
+            <label class="field-label" style="flex:0.9;">
+              出典
+              <input type="text" id="regSource" class="text-input" value="Gemini" />
+            </label>
+          </div>
+
+          <label class="field-label">
+            感想・改善メモ
+            <textarea id="regMemo" class="ai-prompt-box" style="min-height:60px;margin:0;" placeholder="家族の反応や次回の調整メモ"></textarea>
+          </label>
+
+          <button type="submit" class="btn-primary full">この内容でテストアプリに登録</button>
+          <a href="https://rokiwo.github.io/oishikatta-recipe-book/" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:0.8rem;">本番「おいしかったレシピ帳」を開く ↗</a>
         </form>
       </div>
     </div>
@@ -345,7 +435,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=17"></script>
+  <script src="./app.js?v=18"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

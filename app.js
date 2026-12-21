@@ -225,6 +225,7 @@
   let state = loadCache() || buildDemoState();
   let currentTab = 'catalog';
   let catalogCategory = 'すべて';
+  let readyCategory = 'すべて';
   let fridgeViewMode = 'instock'; // 'instock' | 'edit'
   let fridgeKindFilter = 'all'; // 'all' | 'food' | 'seasoning'
   const openFridgeCats = new Set(); // 初期は全カテゴリ閉じた状態
@@ -237,37 +238,82 @@
   let toastAltHandler = null;
   let activeRecipeId = null;
   let registerPhotoDataUrl = '';
-  let photoCache = loadPhotoCache();
+  let photoCache = {};
   let isHydratingPhotos = false;
   let hydrateQueued = false;
+  let photoIdbPromise = null;
 
-  function loadPhotoCache() {
+  // ============================================================
+  // IndexedDB 写真キャッシュ（localStorage 5MB上限を撤廃 → 2回目以降ノータイム表示）
+  // ============================================================
+  function openPhotoIdb() {
+    if (photoIdbPromise) return photoIdbPromise;
+    photoIdbPromise = new Promise((resolve) => {
+      if (!window.indexedDB) { resolve(null); return; }
+      try {
+        const req = indexedDB.open('FridgeSyncPhotoDB', 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('photos')) {
+            db.createObjectStore('photos');
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return photoIdbPromise;
+  }
+
+  async function loadAllPhotosFromIdb() {
+    const db = await openPhotoIdb();
+    if (!db) return;
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction('photos', 'readonly');
+        const store = tx.objectStore('photos');
+        const req = store.openCursor();
+        let loaded = 0;
+        req.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor) {
+            photoCache[cursor.key] = cursor.value;
+            loaded++;
+            cursor.continue();
+          } else {
+            if (loaded > 0) {
+              Object.entries(photoCache).forEach(([fid, dataUrl]) => {
+                document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
+                  applyPhotoToElement(el, dataUrl);
+                });
+              });
+            }
+            resolve();
+          }
+        };
+        req.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async function savePhotoToIdb(fid, dataUrl) {
+    if (!fid || !dataUrl) return;
+    const db = await openPhotoIdb();
+    if (!db) return;
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.PHOTO_CACHE);
-      return raw ? JSON.parse(raw) : {};
+      const tx = db.transaction('photos', 'readwrite');
+      tx.objectStore('photos').put(dataUrl, fid);
     } catch {
-      return {};
+      // ignore
     }
   }
 
   function savePhotoCache() {
-    try {
-      const keys = Object.keys(photoCache);
-      if (keys.length > 40) {
-        keys.slice(0, keys.length - 40).forEach(k => delete photoCache[k]);
-      }
-      localStorage.setItem(STORAGE_KEYS.PHOTO_CACHE, JSON.stringify(photoCache));
-    } catch {
-      // 容量超過時は古いキャッシュを削ってメモリ保持は維持
-      try {
-        const keys = Object.keys(photoCache);
-        const trimmed = {};
-        keys.slice(Math.max(0, keys.length - 15)).forEach(k => { trimmed[k] = photoCache[k]; });
-        localStorage.setItem(STORAGE_KEYS.PHOTO_CACHE, JSON.stringify(trimmed));
-      } catch {
-        // ignore
-      }
-    }
+    // IndexedDB 個別保存へ移行済み
   }
 
   function resolveRecipePhotoInfo(recipe) {
@@ -298,6 +344,7 @@
   function applyPhotoDataToDom(fid, dataUrl) {
     if (!dataUrl) return;
     photoCache[fid] = dataUrl;
+    savePhotoToIdb(fid, dataUrl);
     document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
       applyPhotoToElement(el, dataUrl);
     });
@@ -1346,7 +1393,43 @@
   }
 
   function renderRecipesTab() {
-    const evaluated = state.recipes.map(evaluateRecipe);
+    const catBar = document.getElementById('readyCategoryBar');
+    const searchEl = document.getElementById('readySearchInput');
+    const q = normalizeText(searchEl ? searchEl.value : '');
+
+    const categories = ['すべて', '主菜', '副菜', '汁物', 'ご飯・麺', 'スイーツ'];
+    const extras = [...new Set(state.recipes.map(r => r.category).filter(c => c && !categories.includes(c)))];
+    const allCats = categories.concat(extras);
+    if (!allCats.includes(readyCategory)) readyCategory = 'すべて';
+
+    if (catBar) {
+      catBar.innerHTML = '';
+      allCats.forEach(cat => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cat-filter-chip' + (cat === readyCategory ? ' active' : '');
+        btn.textContent = cat;
+        btn.addEventListener('click', () => {
+          readyCategory = cat;
+          renderRecipesTab();
+        });
+        catBar.appendChild(btn);
+      });
+    }
+
+    const filteredRecipes = state.recipes.filter(r => {
+      if (readyCategory !== 'すべて' && r.category !== readyCategory) return false;
+      if (!q) return true;
+      const inTitle = normalizeText(r.title).includes(q);
+      const inTags = (r.tags || []).some(t => normalizeText(t).includes(q));
+      const inIng = (r.ingredients || []).some(ing => {
+        const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
+        return normalizeText(name).includes(q);
+      });
+      return inTitle || inTags || inIng;
+    });
+
+    const evaluated = filteredRecipes.map(evaluateRecipe);
     const ready = evaluated.filter(e => e.bucket === 'ready');
     const almost = evaluated.filter(e => e.bucket === 'almost');
 
@@ -1354,13 +1437,13 @@
     summaryEl.innerHTML = `
       <span class="summary-pill ready">今すぐ作れる ${ready.length}</span>
       <span class="summary-pill almost">あと1品 ${almost.length}</span>
-      <span class="summary-pill">全 ${evaluated.length}品</span>
+      <span class="summary-pill">対象 ${evaluated.length}品</span>
     `;
 
     const container = document.getElementById('recipeListContainer');
     container.innerHTML = '';
 
-    if (evaluated.length === 0) {
+    if (state.recipes.length === 0) {
       container.innerHTML = `<div class="empty-state">レシピが見つかりません。⚙設定からGAS URLを連携してください。</div>`;
       return;
     }
@@ -1379,7 +1462,7 @@
     renderGroup('🛒 あと1品で買えるレシピ', almost);
 
     if (ready.length === 0 && almost.length === 0) {
-      container.innerHTML = `<div class="empty-state">今すぐ作れる・あと1品のレシピはまだありません。<br>下の「レシピ一覧をすべて見る」から全レシピを確認できます。</div>`;
+      container.innerHTML = `<div class="empty-state">${(q || readyCategory !== 'すべて') ? '絞り込み条件に一致する作れるレシピはありません。' : '今すぐ作れる・あと1品のレシピはまだありません。'}<br>下の「レシピ一覧をすべて見る」から全レシピを確認できます。</div>`;
     }
     setTimeout(hydrateVisiblePhotos, 50);
   }
@@ -1776,11 +1859,45 @@
 
     setTimeout(hydrateVisiblePhotos, 30);
     document.getElementById('recipeSheetBackdrop').hidden = false;
+    pushModalHistory('recipe');
+  }
+
+  function closeAllModalsInternal() {
+    document.getElementById('recipeSheetBackdrop').hidden = true;
+    document.getElementById('settingsBackdrop').hidden = true;
+    document.getElementById('aiSheetBackdrop').hidden = true;
+    const reg = document.getElementById('registerSheetBackdrop');
+    if (reg) reg.hidden = true;
+    activeRecipeId = null;
+  }
+
+  function hasOpenModal() {
+    return !document.getElementById('recipeSheetBackdrop').hidden ||
+      !document.getElementById('settingsBackdrop').hidden ||
+      !document.getElementById('aiSheetBackdrop').hidden ||
+      !(document.getElementById('registerSheetBackdrop') || { hidden: true }).hidden;
+  }
+
+  function pushModalHistory(modalName) {
+    try {
+      history.pushState({ tab: currentTab, modal: modalName }, '');
+    } catch {
+      // ignore
+    }
+  }
+
+  function closeModalWithHistory(backdropId) {
+    const el = document.getElementById(backdropId);
+    if (!el || el.hidden) return;
+    el.hidden = true;
+    if (backdropId === 'recipeSheetBackdrop') activeRecipeId = null;
+    if (history.state && history.state.modal) {
+      try { history.back(); } catch {}
+    }
   }
 
   function closeRecipeSheet() {
-    document.getElementById('recipeSheetBackdrop').hidden = true;
-    activeRecipeId = null;
+    closeModalWithHistory('recipeSheetBackdrop');
   }
 
   function openSettingsSheet() {
@@ -1791,10 +1908,11 @@
     const recSkillEl = document.getElementById('receiptSkillPromptText');
     if (recSkillEl) recSkillEl.value = GEMINI_RECEIPT_SKILL_PROMPT;
     document.getElementById('settingsBackdrop').hidden = false;
+    pushModalHistory('settings');
   }
 
   function closeSettingsSheet() {
-    document.getElementById('settingsBackdrop').hidden = true;
+    closeModalWithHistory('settingsBackdrop');
   }
 
   function buildArrangePromptText(includeSeasonings, extraHint) {
@@ -1869,6 +1987,7 @@
     });
 
     document.getElementById('aiSheetBackdrop').hidden = false;
+    pushModalHistory('ai');
   }
 
   async function compressImageToBase64(file, maxWidth = 1280, quality = 0.8) {
@@ -1938,13 +2057,20 @@
   }
 
   function closeAiArrangeSheet() {
-    document.getElementById('aiSheetBackdrop').hidden = true;
+    closeModalWithHistory('aiSheetBackdrop');
   }
 
   // ============================================================
   // タブ切り替え
   // ============================================================
-  function switchTab(tabName) {
+  function switchTab(tabName, pushHistory = true) {
+    if (pushHistory && tabName !== currentTab) {
+      try {
+        history.pushState({ tab: tabName, modal: null }, '');
+      } catch {
+        // ignore
+      }
+    }
     currentTab = tabName;
     document.querySelectorAll('.tab-panel').forEach(p => {
       p.classList.toggle('active', p.id === `tab-${tabName}`);
@@ -2092,6 +2218,8 @@
     }
     const catalogSearch = document.getElementById('catalogSearchInput');
     if (catalogSearch) catalogSearch.addEventListener('input', renderCatalogTab);
+    const readySearch = document.getElementById('readySearchInput');
+    if (readySearch) readySearch.addEventListener('input', renderRecipesTab);
     const openCatalogBtn = document.getElementById('openCatalogBtn');
     if (openCatalogBtn) openCatalogBtn.addEventListener('click', () => switchTab('catalog'));
 
@@ -2104,14 +2232,15 @@
     if (openRegisterBtn && regBackdrop) {
       openRegisterBtn.addEventListener('click', () => {
         regBackdrop.hidden = false;
+        pushModalHistory('register');
       });
     }
     if (closeRegisterBtn && regBackdrop) {
-      closeRegisterBtn.addEventListener('click', () => { regBackdrop.hidden = true; });
+      closeRegisterBtn.addEventListener('click', () => closeModalWithHistory('registerSheetBackdrop'));
     }
     if (regBackdrop) {
       regBackdrop.addEventListener('click', e => {
-        if (e.target.id === 'registerSheetBackdrop') regBackdrop.hidden = true;
+        if (e.target.id === 'registerSheetBackdrop') closeModalWithHistory('registerSheetBackdrop');
       });
     }
     if (regPhotoInput) {
@@ -2171,20 +2300,59 @@
       });
     }
 
+    function fillRegisterFormFromParsed(parsed) {
+      if (!parsed) return;
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setVal('regEmoji', parsed.emoji || '🍳');
+      setVal('regTitle', parsed.title || '');
+      setVal('regCategory', parsed.category || '主菜');
+      setVal('regCookTime', parsed.cookTime || '');
+      setVal('regServings', parsed.servings || '2人分');
+      setVal('regRating', String(parsed.rating || 5));
+      const favEl = document.getElementById('regFavorite');
+      if (favEl) favEl.checked = Boolean(parsed.isFavorite);
+      setVal('regTags', Array.isArray(parsed.tags) ? parsed.tags.join(', ') : '');
+      setVal('regSource', parsed.source || 'Gemini');
+      setVal('regMemo', parsed.memo || '');
+      const ings = Array.isArray(parsed.ingredients)
+        ? parsed.ingredients.map(i => (typeof i === 'string' ? i : `${i.name || ''} | ${i.amount || ''}`)).join('\n')
+        : '';
+      setVal('regIngredients', ings);
+      const steps = Array.isArray(parsed.steps)
+        ? parsed.steps.map((s, idx) => `${idx + 1}. ${s}`).join('\n')
+        : '';
+      setVal('regSteps', steps);
+    }
+
     const pasteRecipeClipboardBtn = document.getElementById('pasteRecipeClipboardBtn');
     if (pasteRecipeClipboardBtn) {
       pasteRecipeClipboardBtn.addEventListener('click', async () => {
         try {
           const text = await navigator.clipboard.readText();
-          if (text) {
-            document.getElementById('registerJsonInput').value = text;
-            showToast('クリップボードから貼り付けました');
+          if (text && text.trim()) {
+            const parsed = parseRecipeInputText(text);
+            fillRegisterFormFromParsed(parsed);
+            showToast(`「${parsed.title}」をフォームへ自動入力しました`);
           } else {
             showToast('クリップボードが空です');
           }
         } catch {
-          showToast('下の入力欄に長押しで貼り付けてください');
+          showToast('「手動で貼って読み込む」欄に貼り付けてください');
         }
+      });
+    }
+
+    const parseManualTextBtn = document.getElementById('parseManualTextBtn');
+    if (parseManualTextBtn) {
+      parseManualTextBtn.addEventListener('click', () => {
+        const raw = (document.getElementById('registerJsonInput') || {}).value || '';
+        if (!raw.trim()) {
+          showToast('テキストを貼り付けてください');
+          return;
+        }
+        const parsed = parseRecipeInputText(raw);
+        fillRegisterFormFromParsed(parsed);
+        showToast(`「${parsed.title}」をフォームへ反映しました`);
       });
     }
 
@@ -2251,25 +2419,39 @@
     if (regForm) {
       regForm.addEventListener('submit', e => {
         e.preventDefault();
-        const raw = document.getElementById('registerJsonInput').value.trim();
-        if (!raw) return;
+        const title = (document.getElementById('regTitle').value || '').trim();
+        if (!title) return;
 
-        const parsed = parseRecipeInputText(raw);
+        const ingLines = (document.getElementById('regIngredients').value || '')
+          .split(/\r?\n/)
+          .map(l => l.replace(/^[-・*]\s*/, '').trim())
+          .filter(Boolean)
+          .map(l => {
+            const p = l.split('|').map(s => s.trim());
+            return { name: p[0] || l, amount: p[1] || '' };
+          });
 
+        const stepLines = (document.getElementById('regSteps').value || '')
+          .split(/\r?\n/)
+          .map(l => l.replace(/^\d+[.)．]\s*/, '').trim())
+          .filter(Boolean);
+
+        const tagsRaw = (document.getElementById('regTags').value || '').trim();
         const newRecipe = {
           id: 'local-' + Date.now(),
-          title: String(parsed.title || '無題のレシピ').trim(),
-          emoji: String(parsed.emoji || '🍳'),
-          category: String(parsed.category || '主菜'),
-          cookTime: String(parsed.cookTime || ''),
-          servings: String(parsed.servings || '2人分'),
-          rating: Number(parsed.rating || 5),
-          isFavorite: Boolean(parsed.isFavorite),
-          tags: Array.isArray(parsed.tags) ? parsed.tags : [],
-          ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients : [],
-          steps: Array.isArray(parsed.steps) ? parsed.steps : [],
-          memo: String(parsed.memo || ''),
-          photoUrl: registerPhotoDataUrl || String(parsed.photoUrl || ''),
+          title,
+          emoji: (document.getElementById('regEmoji').value || '🍳').trim(),
+          category: document.getElementById('regCategory').value || '主菜',
+          cookTime: (document.getElementById('regCookTime').value || '').trim(),
+          servings: (document.getElementById('regServings').value || '2人分').trim(),
+          rating: Number(document.getElementById('regRating').value || 5),
+          isFavorite: Boolean(document.getElementById('regFavorite').checked),
+          tags: tagsRaw ? tagsRaw.split(/[,、]/).map(s => s.trim()).filter(Boolean) : [],
+          source: (document.getElementById('regSource').value || 'Gemini').trim(),
+          ingredients: ingLines,
+          steps: stepLines,
+          memo: (document.getElementById('regMemo').value || '').trim(),
+          photoUrl: registerPhotoDataUrl || '',
           photoFileId: '',
           savedAt: new Date().toISOString()
         };
@@ -2281,10 +2463,25 @@
         regForm.reset();
         const wrap = document.getElementById('registerPhotoPreviewWrap');
         if (wrap) wrap.hidden = true;
-        if (regBackdrop) regBackdrop.hidden = true;
+        closeModalWithHistory('registerSheetBackdrop');
         showToast(`「${newRecipe.title}」をテストアプリに追加しました`);
       });
     }
+
+    // Android の「戻る」ボタン対応（モーダルを閉じる → 前のタブへ戻る）
+    try {
+      history.replaceState({ tab: currentTab, modal: null }, '');
+    } catch {}
+    window.addEventListener('popstate', (ev) => {
+      if (hasOpenModal()) {
+        closeAllModalsInternal();
+        return;
+      }
+      const targetTab = (ev.state && ev.state.tab) ? ev.state.tab : 'catalog';
+      if (targetTab !== currentTab) {
+        switchTab(targetTab, false);
+      }
+    });
 
     document.getElementById('quickAddForm').addEventListener('submit', e => {
       e.preventDefault();
@@ -2326,6 +2523,10 @@
   } catch (err) {
     setSyncState('error', '初期化エラー(render): ' + err.message);
   }
+  // IndexedDB から全写真をノータイム復元してから不足分だけサーバー取得
+  loadAllPhotosFromIdb().then(() => {
+    hydrateVisiblePhotos();
+  });
   if (isLiveMode()) {
     syncAllFromServer({ silent: true });
 
