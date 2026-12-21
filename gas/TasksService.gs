@@ -38,7 +38,6 @@ function getOrCreateTaskList_() {
 }
 
 const PAIRCAL_SHOPPING_TAG = '[PAIRCAL_SHOPPING:1]';
-const TASK_TITLE_SUFFIX = '買う';
 
 /**
  * 照合用にタスクタイトル末尾の「買う」などを軽く除去する
@@ -46,17 +45,16 @@ const TASK_TITLE_SUFFIX = '買う';
 function stripTaskActionSuffix_(rawTitle) {
   return String(rawTitle || '')
     .trim()
-    .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて)$/i, '')
+    .replace(/[\s　]*(?:を)?(?:買う|かう|購入|買ってきて|買った|かった|購入済み)$/i, '')
     .trim();
 }
 
 /**
- * ペアカレ同期用のタスクタイトル（「〇〇買う」）に整形する
+ * ペアカレ同期用のタスクタイトル（スッキリ品目名のみ。ペアカレはメモの[PAIRCAL_SHOPPING:1]で認識）
  */
 function formatShoppingTaskTitle_(rawTitle) {
   const base = stripTaskActionSuffix_(rawTitle);
-  if (!base) return String(rawTitle || '').trim();
-  return base + TASK_TITLE_SUFFIX;
+  return base || String(rawTitle || '').trim();
 }
 
 /**

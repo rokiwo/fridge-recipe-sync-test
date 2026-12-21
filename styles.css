@@ -456,14 +456,31 @@ html, body {
   margin-bottom: 10px;
 }
 
+.fridge-action-row {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-paste {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid #fdba74;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: #9a3412;
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 .btn-voice {
-  width: 100%;
+  flex: 1;
   min-height: 44px;
   border: 1px solid #a7f3d0;
   border-radius: var(--radius-sm);
   background: var(--success-soft);
   color: #065f46;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 800;
   cursor: pointer;
 }

@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=14" />
 </head>
 <body>
   <div class="app-shell">
@@ -21,7 +21,7 @@
       <div class="header-left">
         <h1 class="app-title" id="headerTitle">レシピ</h1>
         <span class="mode-badge" id="modeBadge">デモ</span>
-        <span style="font-size:0.65rem;color:#a8a29e;font-weight:700;">v13</span>
+        <span style="font-size:0.65rem;color:#a8a29e;font-weight:700;">v14</span>
       </div>
       <div class="header-actions">
         <button class="icon-btn" id="syncBtn" title="今すぐ同期" aria-label="今すぐ同期">
@@ -78,9 +78,14 @@
       <!-- タブ2：冷蔵庫 -->
       <section class="tab-panel" id="tab-fridge" aria-label="冷蔵庫">
         <div class="fridge-top-bar">
-          <button type="button" class="btn-voice" id="fridgeVoiceBtn">
-            🎤 音声で「あり」を一括登録
-          </button>
+          <div class="fridge-action-row">
+            <button type="button" class="btn-voice" id="fridgeVoiceBtn">
+              🎤 音声登録
+            </button>
+            <button type="button" class="btn-paste" id="fridgePasteBtn">
+              📋 貼って一括登録
+            </button>
+          </div>
           <span class="batch-status" id="batchStatus" hidden></span>
         </div>
 
@@ -91,7 +96,7 @@
         </div>
 
         <p class="helper-hint">
-          「あり」のものだけ表示中。<strong>1タップで「なし」＆「〇〇買う」追加</strong>（カテゴリ名タップで開閉）。
+          「あり」のものだけ表示中。<strong>1タップで「なし」＆買い物リスト追加</strong>（カテゴリ名タップで開閉）。
         </p>
 
         <div id="fridgeChipsContainer" class="fridge-categories"></div>
@@ -214,29 +219,42 @@
         </form>
 
         <div class="skill-prompt-section">
-          <h3 class="recipe-section-title" style="margin-top:16px;">✨ Gemini用 アレンジスキルプロンプト</h3>
+          <h3 class="recipe-section-title" style="margin-top:16px;">✨ Gemini用 レシピ作成＆アレンジ スキルプロンプト</h3>
           <p class="field-help">
-            Gemini アプリの「Gem / スキル設定」に下の内容をそのまま貼り付けておくと、「余り食材アレンジ」が家族の好み＆レシピ集連動で動くようになります。
+            元の「おいしかったレシピ帳」互換（<code># [レシピ帳]</code> 形式）。Gemini の Gem / スキルに貼ると、レシピ作成・URLアレンジ・余り食材アレンジが \$0 で使えます。
           </p>
-          <textarea id="geminiSkillPromptText" class="ai-prompt-box" style="min-height:140px;" readonly></textarea>
-          <button type="button" class="btn-secondary full" id="copyGeminiSkillBtn">📋 スキルプロンプトをコピー</button>
+          <textarea id="geminiSkillPromptText" class="ai-prompt-box" style="min-height:130px;" readonly></textarea>
+          <button type="button" class="btn-secondary full" id="copyGeminiSkillBtn">📋 レシピ用スキルプロンプトをコピー</button>
+        </div>
+
+        <div class="skill-prompt-section">
+          <h3 class="recipe-section-title" style="margin-top:14px;">🧾 Gemini用 レシート読取スキルプロンプト（\$0方式）</h3>
+          <p class="field-help">
+            レシート画像を普段の Gemini アプリ（無料）に渡し、出力をコピーして冷蔵庫タブの「📋 貼って一括登録」を押すと、在庫「あり」更新＋タスク自動完了まで無料で完了します。
+          </p>
+          <textarea id="receiptSkillPromptText" class="ai-prompt-box" style="min-height:110px;" readonly></textarea>
+          <button type="button" class="btn-secondary full" id="copyReceiptSkillBtn">📋 レシート用スキルプロンプトをコピー</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- レシピ登録ボトムシート（テスト版・元のレシピ帳準拠のJSON貼り付け＋写真） -->
+  <!-- レシピ登録ボトムシート（元の「おいしかったレシピ帳」完全準拠） -->
   <div class="sheet-backdrop" id="registerSheetBackdrop" hidden>
     <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="registerSheetTitle">
       <div class="sheet-handle"></div>
       <div class="sheet-header">
-        <h2 id="registerSheetTitle" class="sheet-title">レシピ登録（テスト用）</h2>
+        <h2 id="registerSheetTitle" class="sheet-title">Geminiでレシピ作成・登録</h2>
         <button class="icon-btn" id="closeRegisterSheetBtn" aria-label="閉じる">✕</button>
       </div>
       <div class="sheet-body">
         <p class="field-help" style="margin-bottom:10px;">
-          元の「おいしかったレシピ帳」と同じ <strong>Gemini出力JSON</strong> を貼り付けてテスト追加できます（元の「レシピ集」フォルダは変更しません）。
+          元の「おいしかったレシピ帳」と同じ流れで使えます。<strong>①Geminiで作成 → ②コピー → ③「貼って即登録」</strong>（テスト版は元の「レシピ集」フォルダを変更しません）。
         </p>
+        <div class="fridge-action-row" style="margin-bottom:10px;">
+          <button type="button" class="btn-secondary" style="flex:1;font-size:0.82rem;" id="openGeminiForRecipeBtn">✨ Geminiを開く</button>
+          <button type="button" class="btn-primary" style="flex:1;font-size:0.82rem;" id="pasteRecipeClipboardBtn">📋 コピーを貼付</button>
+        </div>
         <form id="registerRecipeForm" class="settings-form">
           <label class="field-label">
             料理写真（任意）
@@ -246,10 +264,11 @@
             <img id="registerPhotoPreview" src="" alt="料理写真プレビュー" />
           </div>
           <label class="field-label">
-            Gemini レシピ JSON（または料理タイトルだけ入力も可）
-            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:130px;margin:0;" placeholder='{"title":"豚キムチ炒め","category":"主菜","cookTime":"15分","ingredients":[{"name":"豚こま肉","amount":"200g"}],"steps":["炒める"]}'></textarea>
+            Gemini 出力（<code># [レシピ帳] ...</code> または JSON）
+            <textarea id="registerJsonInput" class="ai-prompt-box" style="min-height:150px;margin:0;" placeholder="# [レシピ帳] 豚キムチ炒め&#10;カテゴリ: 主菜&#10;調理時間: 15分&#10;[材料]&#10;- 豚こま肉 | 200g&#10;[作り方]&#10;1. 炒める"></textarea>
           </label>
           <button type="submit" class="btn-primary full">テストアプリに登録</button>
+          <a href="https://rokiwo.github.io/oishikatta-recipe-book/" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:0.82rem;">本番「おいしかったレシピ帳」を開く ↗</a>
         </form>
       </div>
     </div>
@@ -295,7 +314,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=13"></script>
+  <script src="./app.js?v=14"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

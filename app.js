@@ -14,30 +14,49 @@
   const DEFAULT_PASSCODE = 'fridge2026';
 
   const GEMINI_ARRANGE_SKILL_PROMPT = [
-    'あなたは我が家専属の「余り食材アレンジ＆レシピ相談シェフ」です。',
-    'Googleドライブの共有フォルダ「レシピ集」にある過去レシピの★評価・お気に入り・感想メモから家族の好みを踏まえて提案してください。',
+    'あなたは家族専用の「レシピ作成・余り食材アレンジ・レシピ登録」アシスタントです。',
+    'Googleドライブ共有フォルダ「レシピ集」の過去レシピ（★評価・お気に入り・感想メモ）から家族の好みを踏まえて提案します。',
     '',
-    '【基本ルール】',
-    '1. ユーザーから渡される「いま冷蔵庫にある食材（＋家にある基本調味料）」だけを使い、原則【買い足し不要】で作れる案を優先する。',
-    '2. 忙しい平日でも15〜20分程度で作れる実用的なレシピを【3案】提案する（主菜・副菜・丼や麺などバリエーションを出す）。',
-    '3. 各案は以下の形式で読みやすく出力する：',
-    '   - 料理名（絵文字付き）＋目安時間',
-    '   - 使う食材（余り食材を優先して消化できるよう太字や箇条書き）',
-    '   - 簡単手順（3〜4ステップ）',
-    '   - 家族の好みに合わせたアレンジポイント',
-    '4. ユーザーが「これ登録して」「レシピ帳用に出して」と言ったら、元の「おいしかったレシピ帳」にそのまま貼れる以下のJSONコードブロックのみを出力する：',
-    '```json',
-    '{',
-    '  "title": "料理名",',
-    '  "emoji": "🍳",',
-    '  "category": "主菜",',
-    '  "cookTime": "15分",',
-    '  "servings": "2人分",',
-    '  "ingredients": [{ "name": "食材名", "amount": "分量" }],',
-    '  "steps": ["手順1", "手順2"],',
-    '  "memo": "家族の好みメモ・アレンジポイント"',
-    '}',
+    '【普段の会話・提案モード】',
+    '・冷蔵庫の「あり」食材だけ（＋基本調味料）を使い、買い足し不要で15〜20分程度で作れる案を3案提案する。',
+    '・合わせ調味料（2種類以上）は必ず【A】（2組目は【B】）でグループ化する。',
+    '',
+    '【レシピ帳への登録モード】',
+    'ユーザーから「これ登録して」「登録して」と言われたら、以下のコードブロック1つだけを出力する：',
+    '```text',
+    '# [レシピ帳] （料理名）',
+    'カテゴリ: （主菜 / 副菜 / 汁物 / ご飯・麺 / スイーツ）',
+    '調理時間: （例: 15分）',
+    '人数: （例: 2人分）',
+    '絵文字: （例: 🍳）',
+    '評価: 5',
+    'タグ: （カンマ区切り）',
+    '出典: Gemini',
+    'メモ: （感想・アレンジポイント）',
+    '',
+    '[材料]',
+    '- （食材名） | （分量）',
+    '- [A] （合わせ調味料1） | （分量）',
+    '',
+    '[作り方]',
+    '1. （手順1）',
+    '2. 混ぜ合わせた【A】を加えて絡める。',
     '```'
+  ].join('\n');
+
+  const GEMINI_RECEIPT_SKILL_PROMPT = [
+    '添付したレシート画像から「冷蔵庫やキッチンで管理する食材・調味料だけ」を抽出してください。',
+    '',
+    '【必ず除外するもの】',
+    '・総菜、弁当、揚げ物、完成品の冷凍食品',
+    '・お菓子、スイーツ、アイス、スナック',
+    '・日用品（洗剤、ティッシュ、ラップ、ゴミ袋、レジ袋など）',
+    '・飲料、お酒、コーヒー、お茶',
+    '・値引き、割引、ポイント、消費税、合計行',
+    '',
+    '【出力ルール（厳守）】',
+    '説明文や箇条書きは書かず、一般的な食材名・調味料名だけを「読点（、）」区切りで1行だけ出力してください。',
+    '出力例：豚こま肉、玉ねぎ、にんじん、卵、牛乳、しょうゆ'
   ].join('\n');
 
   const CATEGORY_ORDER = [
@@ -535,7 +554,7 @@
 
   function formatShoppingTaskTitle(rawTitle) {
     const base = stripTaskActionSuffix(rawTitle);
-    return base ? (base + '買う') : String(rawTitle || '').trim();
+    return base || String(rawTitle || '').trim();
   }
 
   function showToast(message, undoFn = null, altOption = null) {
@@ -636,7 +655,7 @@
 
     showToast(
       localTaskRes.added
-        ? `「${target.name}」なし →「${target.name}買う」を追加`
+        ? `「${target.name}」なし → 買い物リストに追加`
         : `「${target.name}」をなしに変更（買い物登録済み）`,
       () => restoreStockAndRemoveTempTask(target.id, localTaskRes.task?.id),
       localTaskRes.added
@@ -1565,6 +1584,8 @@
     document.getElementById('settingPasscode').value = settings.passcode;
     const skillEl = document.getElementById('geminiSkillPromptText');
     if (skillEl) skillEl.value = GEMINI_ARRANGE_SKILL_PROMPT;
+    const recSkillEl = document.getElementById('receiptSkillPromptText');
+    if (recSkillEl) recSkillEl.value = GEMINI_RECEIPT_SKILL_PROMPT;
     document.getElementById('settingsBackdrop').hidden = false;
   }
 
@@ -1897,19 +1918,129 @@
         }
       });
     }
+    const copyReceiptSkillBtn = document.getElementById('copyReceiptSkillBtn');
+    if (copyReceiptSkillBtn) {
+      copyReceiptSkillBtn.addEventListener('click', async () => {
+        const ta = document.getElementById('receiptSkillPromptText');
+        try {
+          await navigator.clipboard.writeText(GEMINI_RECEIPT_SKILL_PROMPT);
+          showToast('レシート読取スキルプロンプトをコピーしました');
+        } catch {
+          if (ta) { ta.select(); document.execCommand('copy'); }
+          showToast('レシート読取スキルプロンプトをコピーしました');
+        }
+      });
+    }
+
+    const fridgePasteBtn = document.getElementById('fridgePasteBtn');
+    if (fridgePasteBtn) {
+      fridgePasteBtn.addEventListener('click', async () => {
+        let text = '';
+        try {
+          text = await navigator.clipboard.readText();
+        } catch {
+          text = window.prompt('Geminiが出力した食材リストを貼り付けてください（例：豚こま肉、玉ねぎ、卵）') || '';
+        }
+        text = String(text || '').trim();
+        if (!text) {
+          showToast('クリップボードが空です');
+          return;
+        }
+        handleFridgeVoiceResult(text);
+      });
+    }
+
+    const openGeminiForRecipeBtn = document.getElementById('openGeminiForRecipeBtn');
+    if (openGeminiForRecipeBtn) {
+      openGeminiForRecipeBtn.addEventListener('click', () => {
+        window.open('https://gemini.google.com/app', '_blank', 'noopener');
+      });
+    }
+
+    const pasteRecipeClipboardBtn = document.getElementById('pasteRecipeClipboardBtn');
+    if (pasteRecipeClipboardBtn) {
+      pasteRecipeClipboardBtn.addEventListener('click', async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) {
+            document.getElementById('registerJsonInput').value = text;
+            showToast('クリップボードから貼り付けました');
+          } else {
+            showToast('クリップボードが空です');
+          }
+        } catch {
+          showToast('下の入力欄に長押しで貼り付けてください');
+        }
+      });
+    }
+
+    function parseRecipeInputText(raw) {
+      const cleaned = String(raw || '')
+        .replace(/^```(?:json|text|markdown)?\s*/i, '')
+        .replace(/```\s*$/, '')
+        .trim();
+
+      // 1. JSON 形式
+      if (cleaned.startsWith('{')) {
+        try {
+          return JSON.parse(cleaned);
+        } catch {
+          // fallback below
+        }
+      }
+
+      // 2. 元の「おいしかったレシピ帳」公式テキスト形式 (# [レシピ帳] ...)
+      if (cleaned.includes('[材料]') || cleaned.includes('[作り方]') || /^#\s*\[レシピ帳\]/m.test(cleaned)) {
+        const lines = cleaned.split(/\r?\n/).map(l => l.trim());
+        const out = { title: '無題のレシピ', emoji: '🍳', category: '主菜', cookTime: '', servings: '2人分', rating: 5, tags: [], source: 'Gemini', memo: '', ingredients: [], steps: [] };
+        let section = 'meta';
+        for (const line of lines) {
+          if (!line) continue;
+          if (/^#\s*\[レシピ帳\]\s*(.+)/.test(line)) {
+            out.title = line.replace(/^#\s*\[レシピ帳\]\s*/, '').trim();
+            continue;
+          }
+          if (line === '[材料]') { section = 'ing'; continue; }
+          if (line === '[作り方]') { section = 'step'; continue; }
+
+          if (section === 'meta') {
+            const m = line.match(/^([^:：]+)[:：]\s*(.*)$/);
+            if (m) {
+              const k = m[1].trim();
+              const v = m[2].trim();
+              if (k === 'カテゴリ') out.category = v || out.category;
+              else if (k === '調理時間') out.cookTime = v;
+              else if (k === '人数') out.servings = v || out.servings;
+              else if (k === '絵文字') out.emoji = v || out.emoji;
+              else if (k === '評価') out.rating = Number(v) || 5;
+              else if (k === 'タグ') out.tags = v ? v.split(/[,、]/).map(s => s.trim()).filter(Boolean) : [];
+              else if (k === '出典') out.source = v || out.source;
+              else if (k === 'メモ') out.memo = v;
+            }
+          } else if (section === 'ing') {
+            const body = line.replace(/^[-・*]\s*/, '').trim();
+            if (!body) continue;
+            const parts = body.split('|').map(s => s.trim());
+            out.ingredients.push({ name: parts[0] || body, amount: parts[1] || '' });
+          } else if (section === 'step') {
+            const step = line.replace(/^\d+[.)．]\s*/, '').trim();
+            if (step) out.steps.push(step);
+          }
+        }
+        return out;
+      }
+
+      // 3. タイトルのみフォールバック
+      return { title: cleaned.slice(0, 60), category: '主菜', cookTime: '', ingredients: [], steps: [] };
+    }
+
     if (regForm) {
       regForm.addEventListener('submit', e => {
         e.preventDefault();
         const raw = document.getElementById('registerJsonInput').value.trim();
         if (!raw) return;
 
-        let parsed = null;
-        try {
-          const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-          parsed = JSON.parse(cleaned);
-        } catch {
-          parsed = { title: raw.slice(0, 60), category: '主菜', cookTime: '', ingredients: [], steps: [] };
-        }
+        const parsed = parseRecipeInputText(raw);
 
         const newRecipe = {
           id: 'local-' + Date.now(),
