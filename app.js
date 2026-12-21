@@ -320,9 +320,16 @@
     isHydratingPhotos = true;
     hydrateQueued = false;
     try {
-      // タイムアウト防止のため 5枚ずつバッチ取得（失敗しても break せず個別取得へフォールバック）
+      // タイムアウト防止のため 5枚ずつ、最大3並列で高速取得（約3倍速）
+      const chunks = [];
       for (let i = 0; i < missingIds.length; i += 5) {
-        const chunk = missingIds.slice(i, i + 5);
+        chunks.push(missingIds.slice(i, i + 5));
+      }
+      const totalMissing = missingIds.length;
+      let doneCount = 0;
+      setSyncState('syncing', `写真読み込み中… (0 / ${totalMissing})`);
+
+      const loadChunk = async (chunk) => {
         let chunkOk = false;
         try {
           const resp = await apiGet('photos', { ids: chunk.join(',') });
@@ -340,7 +347,6 @@
           chunkOk = false;
         }
 
-        // チャンク取得に失敗した分・返らなかった分は1枚ずつフォールバック取得
         const stillMissing = chunkOk ? chunk.filter(fid => !photoCache[fid]) : chunk;
         for (const fid of stillMissing) {
           try {
@@ -350,10 +356,17 @@
               savePhotoCache();
             }
           } catch {
-            // 個別エラーはスキップして残りを続行
+            // 個別エラーはスキップ
           }
         }
+        doneCount += chunk.length;
+        setSyncState('syncing', `写真読み込み中… (${Math.min(doneCount, totalMissing)} / ${totalMissing})`);
+      };
+
+      for (let i = 0; i < chunks.length; i += 3) {
+        await Promise.all(chunks.slice(i, i + 3).map(loadChunk));
       }
+      setSyncState('idle', '');
     } finally {
       isHydratingPhotos = false;
       if (hydrateQueued) {
@@ -533,9 +546,11 @@
       }
       setSyncState('idle', '');
 
-      // 2. 重い「レシピ集」は初回・手動強制・30分経過時のみ裏側で静かに更新
+      // 2. 重い「レシピ集」は初回・手動強制・30分経過時・または写真ID欠落時のみ裏側で更新
       const lastRecipeMs = state.lastRecipesSyncedAt ? Date.parse(state.lastRecipesSyncedAt) : 0;
+      const hasMissingPhotoMeta = Array.isArray(state.recipes) && state.recipes.some(r => r && !r.photoFileId && !String(r.photoUrl || '').startsWith('data:'));
       const needRecipes = forceRecipes ||
+        hasMissingPhotoMeta ||
         !Array.isArray(state.recipes) ||
         state.recipes.length <= 4 ||
         !lastRecipeMs ||
