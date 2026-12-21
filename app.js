@@ -242,6 +242,7 @@
   let isHydratingPhotos = false;
   let hydrateQueued = false;
   let photoIdbPromise = null;
+  let photoIdbLoadedPromise = null;
 
   // ============================================================
   // IndexedDB 写真キャッシュ（localStorage 5MB上限を撤廃 → 2回目以降ノータイム表示）
@@ -267,37 +268,41 @@
     return photoIdbPromise;
   }
 
-  async function loadAllPhotosFromIdb() {
-    const db = await openPhotoIdb();
-    if (!db) return;
-    await new Promise((resolve) => {
-      try {
-        const tx = db.transaction('photos', 'readonly');
-        const store = tx.objectStore('photos');
-        const req = store.openCursor();
-        let loaded = 0;
-        req.onsuccess = (ev) => {
-          const cursor = ev.target.result;
-          if (cursor) {
-            photoCache[cursor.key] = cursor.value;
-            loaded++;
-            cursor.continue();
-          } else {
-            if (loaded > 0) {
-              Object.entries(photoCache).forEach(([fid, dataUrl]) => {
-                document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
-                  applyPhotoToElement(el, dataUrl);
+  function loadAllPhotosFromIdb() {
+    if (photoIdbLoadedPromise) return photoIdbLoadedPromise;
+    photoIdbLoadedPromise = (async () => {
+      const db = await openPhotoIdb();
+      if (!db) return;
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction('photos', 'readonly');
+          const store = tx.objectStore('photos');
+          const req = store.openCursor();
+          let loaded = 0;
+          req.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (cursor) {
+              photoCache[cursor.key] = cursor.value;
+              loaded++;
+              cursor.continue();
+            } else {
+              if (loaded > 0) {
+                Object.entries(photoCache).forEach(([fid, dataUrl]) => {
+                  document.querySelectorAll(`img[data-gas-photo-id="${CSS.escape(fid)}"]`).forEach(el => {
+                    applyPhotoToElement(el, dataUrl);
+                  });
                 });
-              });
+              }
+              resolve();
             }
-            resolve();
-          }
-        };
-        req.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
+          };
+          req.onerror = () => resolve();
+        } catch {
+          resolve();
+        }
+      });
+    })();
+    return photoIdbLoadedPromise;
   }
 
   async function savePhotoToIdb(fid, dataUrl) {
@@ -352,6 +357,8 @@
 
   async function hydrateVisiblePhotos() {
     if (!isLiveMode()) return;
+    // 必ず IndexedDB の復元完了を待ってから未キャッシュ分だけを判定する
+    await loadAllPhotosFromIdb();
     if (isHydratingPhotos) {
       hydrateQueued = true;
       return;
