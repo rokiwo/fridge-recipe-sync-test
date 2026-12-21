@@ -510,3 +510,79 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
     if (hasLock) lock.releaseLock();
   }
 }
+
+/**
+ * レシピ拡張シート（お気に入り・★評価・編集上書き・アプリ新規登録レシピを2人で共有保存）
+ * ※既存の「レシピ集」Googleドライブフォルダには一切書き込まない安全設計
+ */
+function ensureRecipeExtSheet_(ss) {
+  const spreadsheet = ss || getOrCreateSpreadsheet_();
+  let sheet = spreadsheet.getSheetByName(SHEET_NAMES.RECIPE_EXT);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(SHEET_NAMES.RECIPE_EXT);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['レシピID', '種別', 'データJSON', '最終更新日時']);
+    sheet.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#FEF3C7');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getRecipeExtensions_() {
+  const ss = getOrCreateSpreadsheet_();
+  const sheet = ss.getSheetByName(SHEET_NAMES.RECIPE_EXT);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return { overrides: {}, customRecipes: [] };
+  }
+  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+  const overrides = {};
+  const customRecipes = [];
+  values.forEach(function (row) {
+    const id = String(row[0] || '').trim();
+    const kind = String(row[1] || '').trim();
+    const raw = String(row[2] || '').trim();
+    if (!id || !raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (kind === 'custom') {
+        parsed.id = parsed.id || id;
+        customRecipes.push(parsed);
+      } else {
+        overrides[id] = parsed;
+      }
+    } catch (err) {
+      // ignore broken json row
+    }
+  });
+  return { overrides: overrides, customRecipes: customRecipes };
+}
+
+function upsertRecipeExtension_(recipeId, kind, dataObj) {
+  const id = String(recipeId || '').trim();
+  if (!id) throw new Error('recipeId が必要です。');
+  const k = (kind === 'custom') ? 'custom' : 'override';
+  const payloadJson = JSON.stringify(dataObj || {});
+  const now = nowIso_();
+
+  const lock = LockService.getScriptLock();
+  const hasLock = lock.tryLock(5000);
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    const sheet = ensureRecipeExtSheet_(ss);
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || '').trim() === id) {
+          sheet.getRange(i + 2, 1, 1, 4).setValues([[id, k, payloadJson, now]]);
+          return { recipeId: id, kind: k, updatedAt: now };
+        }
+      }
+    }
+    sheet.appendRow([id, k, payloadJson, now]);
+    return { recipeId: id, kind: k, updatedAt: now };
+  } finally {
+    if (hasLock) lock.releaseLock();
+  }
+}

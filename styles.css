@@ -516,14 +516,96 @@ button, label, a {
   position: absolute;
   top: 6px;
   right: 6px;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
+  border: none;
+  padding: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.9);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  font-size: 0.9rem;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  transition: transform 0.12s ease;
+}
+
+.grid-fav-overlay:active {
+  transform: scale(0.88);
+}
+
+.grid-fav-overlay.inactive {
+  opacity: 0.72;
+}
+
+.status-tag.ready-noseason,
+.grid-badge-overlay.ready-noseason {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.missing-badge.season {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.recipe-detail-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.rating-stars-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.rating-star-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 3px;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  color: #d6d3d1;
+  transition: transform 0.1s ease;
+}
+
+.rating-star-btn.active {
+  color: #f59e0b;
+}
+
+.rating-star-btn:active {
+  transform: scale(1.18);
+}
+
+.recipe-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.detail-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 5px 11px;
   font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.detail-mini-btn.fav-active {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #e11d48;
 }
 
 .grid-card-body {
@@ -1287,6 +1369,11 @@ button, label, a {
 /* ============================================================
    ボトムシート＆調理強化版レシピ詳細
    ============================================================ */
+body.modal-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -1295,6 +1382,7 @@ button, label, a {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  overscroll-behavior: contain;
 }
 
 .sheet-backdrop[hidden] {
@@ -1347,6 +1435,8 @@ button, label, a {
   padding: 14px 16px 20px;
   overflow-y: auto;
   flex: 1;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .sheet-footer {

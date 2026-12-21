@@ -1,6 +1,6 @@
 // ==========================================================================
 // 冷蔵庫管理・レシピ・買い物リスト統合連携アプリ (All-in-One GAS)
-// Model: gemini-helium (v2.0.3-helium / 30 calls/day limit)
+// Model: gemini-helium (v2.1.0-helium / 30 calls/day + shared recipe extensions)
 // ==========================================================================
 
 /**
@@ -11,7 +11,7 @@
  * ※既存の「おいしかったレシピ帳」や本番リストには一切書き込みません。
  */
 
-const APP_VERSION = '2.0.3-helium';
+const APP_VERSION = '2.1.0-helium';
 const DAILY_AI_LIMIT = 30;
 
 // 既存「レシピ集」フォルダ（読み取り専用で参照）
@@ -26,7 +26,8 @@ const DEFAULT_TASK_LIST_TITLE = '【テスト】買い物リスト';
 // スプレッドシートのシート名定義
 const SHEET_NAMES = {
   MASTER: '食材マスタ',
-  INVENTORY: '冷蔵庫在庫'
+  INVENTORY: '冷蔵庫在庫',
+  RECIPE_EXT: 'レシピ拡張'
 };
 
 // ステータス定数（あり／なし の2択のみ）
@@ -648,6 +649,82 @@ function bulkSetStockStatus_(updates, overrideUpdatedAt) {
     }
 
     return { updated: updated, skipped: skipped };
+  } finally {
+    if (hasLock) lock.releaseLock();
+  }
+}
+
+/**
+ * レシピ拡張シート（お気に入り・★評価・編集上書き・アプリ新規登録レシピを2人で共有保存）
+ * ※既存の「レシピ集」Googleドライブフォルダには一切書き込まない安全設計
+ */
+function ensureRecipeExtSheet_(ss) {
+  const spreadsheet = ss || getOrCreateSpreadsheet_();
+  let sheet = spreadsheet.getSheetByName(SHEET_NAMES.RECIPE_EXT);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(SHEET_NAMES.RECIPE_EXT);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(['レシピID', '種別', 'データJSON', '最終更新日時']);
+    sheet.getRange(1, 1, 1, 4).setFontWeight('bold').setBackground('#FEF3C7');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getRecipeExtensions_() {
+  const ss = getOrCreateSpreadsheet_();
+  const sheet = ss.getSheetByName(SHEET_NAMES.RECIPE_EXT);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return { overrides: {}, customRecipes: [] };
+  }
+  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+  const overrides = {};
+  const customRecipes = [];
+  values.forEach(function (row) {
+    const id = String(row[0] || '').trim();
+    const kind = String(row[1] || '').trim();
+    const raw = String(row[2] || '').trim();
+    if (!id || !raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (kind === 'custom') {
+        parsed.id = parsed.id || id;
+        customRecipes.push(parsed);
+      } else {
+        overrides[id] = parsed;
+      }
+    } catch (err) {
+      // ignore broken json row
+    }
+  });
+  return { overrides: overrides, customRecipes: customRecipes };
+}
+
+function upsertRecipeExtension_(recipeId, kind, dataObj) {
+  const id = String(recipeId || '').trim();
+  if (!id) throw new Error('recipeId が必要です。');
+  const k = (kind === 'custom') ? 'custom' : 'override';
+  const payloadJson = JSON.stringify(dataObj || {});
+  const now = nowIso_();
+
+  const lock = LockService.getScriptLock();
+  const hasLock = lock.tryLock(5000);
+  try {
+    const ss = getOrCreateSpreadsheet_();
+    const sheet = ensureRecipeExtSheet_(ss);
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 1) {
+      const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0] || '').trim() === id) {
+          sheet.getRange(i + 2, 1, 1, 4).setValues([[id, k, payloadJson, now]]);
+          return { recipeId: id, kind: k, updatedAt: now };
+        }
+      }
+    }
+    sheet.appendRow([id, k, payloadJson, now]);
+    return { recipeId: id, kind: k, updatedAt: now };
   } finally {
     if (hasLock) lock.releaseLock();
   }
@@ -1750,6 +1827,7 @@ function doGet(e) {
       const syncResult = shouldSync ? syncCompletedTasksToInventory_() : null;
       const inventory = getInventoryJoined_();
       const tasks = listTasks_(params.includeCompleted === '1');
+      const recipeExtensions = getRecipeExtensions_();
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
@@ -1757,7 +1835,8 @@ function doGet(e) {
         syncResult: syncResult,
         inventory: inventory,
         inStockCount: inventory.filter(function (i) { return i.inStock; }).length,
-        tasks: tasks
+        tasks: tasks,
+        recipeExtensions: recipeExtensions
       });
     }
 
@@ -1918,14 +1997,17 @@ function handlePostAction_(body) {
   // 7. 「作った」実行（使い切った食材を「なし」更新＋ToDo追加を同時実行）
   if (action === 'recipeDone') {
     const usedIds = Array.isArray(body.usedIds) ? body.usedIds : [];
+    const extraTaskNames = Array.isArray(body.extraTaskNames) ? body.extraTaskNames : [];
     const updates = usedIds.map(function (id) {
       return { ingredientId: id, status: STOCK_STATUS.OUT_OF_STOCK };
     });
-    const stockRes = bulkSetStockStatus_(updates);
+    const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
     let taskResults = [];
-    if (body.addToTask !== false && stockRes.updated.length > 0) {
-      const names = stockRes.updated.map(function (u) { return u.name; });
-      taskResults = addMultipleTasksIfNotExists_(names, body.recipeTitle ? 'レシピ「' + body.recipeTitle + '」で消費' : 'レシピ消費で自動追加');
+    if (body.addToTask !== false) {
+      const names = stockRes.updated.map(function (u) { return u.name; }).concat(extraTaskNames.filter(Boolean));
+      if (names.length > 0) {
+        taskResults = addMultipleTasksIfNotExists_(names, body.recipeTitle ? 'レシピ「' + body.recipeTitle + '」で消費' : 'レシピ消費で自動追加');
+      }
     }
     return {
       status: 'ok',
@@ -1933,6 +2015,16 @@ function handlePostAction_(body) {
       updated: stockRes.updated,
       skipped: stockRes.skipped,
       taskResults: taskResults
+    };
+  }
+
+  // 7b. レシピのお気に入り・★評価・編集・新規登録を共有シートへ保存
+  if (action === 'saveRecipeExtension') {
+    const saved = upsertRecipeExtension_(body.recipeId || '', body.kind || 'override', body.data || {});
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: saved
     };
   }
 

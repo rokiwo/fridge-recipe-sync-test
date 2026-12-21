@@ -57,8 +57,10 @@
     '・値引き、割引、ポイント、消費税、合計行',
     '',
     '【出力ルール（厳守）】',
-    '説明文や箇条書きは書かず、一般的な食材名・調味料名だけを「読点（、）」区切りで1行だけ出力してください。',
-    '出力例：豚こま肉、玉ねぎ、にんじん、卵、牛乳、しょうゆ'
+    '説明文や箇条書きは書かず、一般的な食材名・調味料名だけを「読点（、）」区切りで1行にまとめ、必ず下記のコードブロック形式で出力してください。',
+    '```text',
+    '豚こま肉、玉ねぎ、にんじん、卵、牛乳、しょうゆ',
+    '```'
   ].join('\n');
 
   const CATEGORY_ORDER = [
@@ -439,14 +441,79 @@
   // ============================================================
   // 文字列正規化 & 定番食材マスタ照合
   // ============================================================
+  const INGREDIENT_SYNONYMS = [
+    [/たまねぎ|玉葱|タマネギ/g, '玉ねぎ'],
+    [/塩こんぶ|しおこんぶ/g, '塩昆布'],
+    [/濃口醤油|薄口醤油|醤油|ショウユ/g, 'しょうゆ'],
+    [/味噌|ミソ/g, 'みそ'],
+    [/黒胡椒|粗挽き黒こしょう|粗びき黒こしょう|胡椒|コショウ/g, 'こしょう'],
+    [/人参|ニンジン/g, 'にんじん'],
+    [/大根|ダイコン/g, 'だいこん'],
+    [/長ネギ|白ねぎ|白ネギ|ながねぎ/g, '長ねぎ'],
+    [/とうふ|トウフ/g, '豆腐'],
+    [/たまご|玉子|タマゴ/g, '卵'],
+    [/料理酒|清酒/g, '酒'],
+    [/本みりん|味醂/g, 'みりん'],
+    [/豚こま切れ肉|豚こま切れ|豚小間切れ|豚小間肉|豚小間/g, '豚こま肉'],
+    [/豚ばら肉|豚バラ薄切り肉|豚バラ薄切り/g, '豚バラ肉'],
+    [/鶏モモ肉|鶏もも|鶏モモ/g, '鶏もも肉'],
+    [/鶏ムネ肉|鶏むね|鶏ムネ/g, '鶏むね肉'],
+    [/合い挽き肉|合挽き肉|合びき肉/g, '合いびき肉'],
+    [/片栗粉|かたくり粉/g, '片栗粉'],
+    [/生姜|ショウガ/g, 'しょうが'],
+    [/大蒜|ニンニク/g, 'にんにく']
+  ];
+
+  const SEASONING_NAME_KEYWORDS = [
+    '塩', 'しょうゆ', 'みりん', '酒', '砂糖', '酢', 'みそ', 'ごま油', 'サラダ油',
+    'オリーブオイル', '油', 'こしょう', '塩こしょう', 'コンソメ', '鶏ガラスープ',
+    'めんつゆ', 'ポン酢', 'オイスターソース', 'マヨネーズ', 'ケチャップ', 'ソース',
+    'ウスターソース', '中濃ソース', '片栗粉', '小麦粉', '薄力粉', 'だしの素',
+    'ほんだし', '和風だし', '顆粒だし', 'バター', 'マーガリン', '塩昆布',
+    'わさび', 'からし', '豆板醤', 'コチュジャン', '甜麺醤', 'カレールウ',
+    'シチュールウ', '焼肉のたれ', '白だし', 'ごま', 'すりごま', 'いりごま',
+    'かつお節', '七味', '一味', 'にんにくチューブ', 'しょうがチューブ', 'はちみつ',
+    '砂糖', 'きび砂糖', '黒糖', '粉チーズ', 'パセリ', '青のり', 'のり'
+  ];
+
+  function canonicalizeIngredientText(norm) {
+    let s = norm;
+    for (const [re, rep] of INGREDIENT_SYNONYMS) {
+      s = s.replace(re, rep);
+    }
+    return s;
+  }
+
   function normalizeText(raw) {
-    return String(raw || '')
+    const base = String(raw || '')
       .replace(/^\s*(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)\s*/g, '')
       .toLowerCase()
       .replace(/[\s\u3000]+/g, '')
       .replace(/[（(][^）)]*[）)]/g, '')
       .replace(/[・、,／/!！?？「」『』【】\[\]]/g, '')
       .trim();
+    return canonicalizeIngredientText(base);
+  }
+
+  function isIgnoredWaterIngredient(rawName) {
+    const n = normalizeText(rawName);
+    return !n || ['水', 'お湯', '湯', 'ぬるま湯', '熱湯', '氷', '氷水'].includes(n);
+  }
+
+  function isSeasoningByName(rawName, matchedItem) {
+    if (matchedItem && isSeasoningItem(matchedItem)) return true;
+    const raw = String(rawName || '').trim();
+    const norm = normalizeText(raw);
+    if (!norm) return false;
+    for (const kw of SEASONING_NAME_KEYWORDS) {
+      const nkw = normalizeText(kw);
+      if (norm === nkw) return true;
+      if (nkw.length >= 2 && norm.includes(nkw)) return true;
+    }
+    if (/^(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)/.test(raw) && norm.length <= 8) {
+      return true;
+    }
+    return false;
   }
 
   function matchIngredient(text) {
@@ -461,21 +528,116 @@
       }
     }
 
-    // 2. 長いキーワード優先の部分一致
+    // 2. 長いキーワード優先の部分一致（双方向）
     let best = null;
-    let bestLen = 0;
+    let bestScore = 0;
     for (const item of state.inventory) {
       const kws = [item.name].concat(item.aliases || []);
       for (const kw of kws) {
         const nkw = normalizeText(kw);
         if (!nkw || nkw.length < 2) continue;
-        if (norm.includes(nkw) && nkw.length > bestLen) {
-          best = item;
-          bestLen = nkw.length;
+        if (norm.includes(nkw)) {
+          const score = nkw.length * 2;
+          if (score > bestScore) {
+            best = item;
+            bestScore = score;
+          }
+        } else if (norm.length >= 2 && nkw.includes(norm)) {
+          const score = norm.length;
+          if (score > bestScore) {
+            best = item;
+            bestScore = score;
+          }
         }
       }
     }
     return best;
+  }
+
+  function applyRecipeExtensions(baseRecipes) {
+    const ext = state.recipeExtensions || { overrides: {}, customRecipes: [] };
+    const overrides = ext.overrides || {};
+    const customRecipes = Array.isArray(ext.customRecipes) ? ext.customRecipes : [];
+    const seen = new Set();
+    const merged = [];
+
+    customRecipes.forEach(r => {
+      if (!r || !r.id) return;
+      const ov = overrides[r.id] || {};
+      merged.push({ ...r, ...ov, id: r.id });
+      seen.add(r.id);
+    });
+
+    (Array.isArray(baseRecipes) ? baseRecipes : []).forEach(r => {
+      if (!r || !r.id || seen.has(r.id)) return;
+      const ov = overrides[r.id] || {};
+      merged.push({ ...r, ...ov, id: r.id });
+      seen.add(r.id);
+    });
+
+    return merged;
+  }
+
+  function persistRecipeExtension(recipeId, kind, dataObj, toastMsg) {
+    if (!state.recipeExtensions) {
+      state.recipeExtensions = { overrides: {}, customRecipes: [] };
+    }
+    if (kind === 'custom') {
+      const list = state.recipeExtensions.customRecipes || [];
+      const idx = list.findIndex(r => r.id === recipeId);
+      if (idx >= 0) list[idx] = { ...list[idx], ...dataObj, id: recipeId };
+      else list.unshift({ ...dataObj, id: recipeId });
+      state.recipeExtensions.customRecipes = list;
+    } else {
+      state.recipeExtensions.overrides[recipeId] = {
+        ...(state.recipeExtensions.overrides[recipeId] || {}),
+        ...dataObj
+      };
+    }
+
+    // state.recipes にも即時反映
+    const rIdx = state.recipes.findIndex(r => r.id === recipeId);
+    if (rIdx >= 0) {
+      state.recipes[rIdx] = { ...state.recipes[rIdx], ...dataObj, id: recipeId };
+    } else if (kind === 'custom') {
+      state.recipes.unshift({ ...dataObj, id: recipeId });
+    }
+    saveCache();
+    renderAll();
+    if (toastMsg) showToast(toastMsg);
+
+    if (isLiveMode()) {
+      const payloadToSave = kind === 'custom'
+        ? { ...(state.recipes.find(r => r.id === recipeId) || dataObj), photoUrl: '' }
+        : state.recipeExtensions.overrides[recipeId];
+      apiPost('saveRecipeExtension', { recipeId, kind, data: payloadToSave }).catch(() => {});
+    }
+  }
+
+  function toggleRecipeFavorite(recipe) {
+    const nextFav = !Boolean(recipe.isFavorite);
+    const kind = String(recipe.id || '').startsWith('local-') ? 'custom' : 'override';
+    persistRecipeExtension(
+      recipe.id,
+      kind,
+      { isFavorite: nextFav },
+      nextFav ? `❤️「${recipe.title}」をお気に入りに登録しました` : `「${recipe.title}」のお気に入りを解除しました`
+    );
+  }
+
+  function setRecipeRating(recipe, rating) {
+    const rVal = Math.max(1, Math.min(5, Number(rating) || 5));
+    const kind = String(recipe.id || '').startsWith('local-') ? 'custom' : 'override';
+    persistRecipeExtension(recipe.id, kind, { rating: rVal }, `★${rVal} に評価を更新しました`);
+  }
+
+  function renderAiUsageStatus() {
+    const usageEl = document.getElementById('aiUsageStatusText');
+    if (!usageEl) return;
+    const u = state.aiUsage;
+    usageEl.textContent = u
+      ? (u.enabled ? `本日のAI利用: ${u.used} / ${u.limit}回（2人共有・0時リセット）` : '本日のAI利用: GEMINI_API_KEY 未設定')
+      : '本日のAI利用: 同期後に表示（上限30回/日）';
   }
 
   // ============================================================
@@ -579,6 +741,10 @@
       state.tasks = (boot.tasks && boot.tasks.items) ? boot.tasks.items : [];
       state.taskListTitle = (boot.tasks && boot.tasks.taskListTitle) || '買い物リスト';
       if (boot.aiUsage) state.aiUsage = boot.aiUsage;
+      if (boot.recipeExtensions) {
+        state.recipeExtensions = boot.recipeExtensions;
+        state.recipes = applyRecipeExtensions(state.recipes);
+      }
       state.lastSyncedAt = new Date().toISOString();
       saveCache();
       renderAll();
@@ -606,7 +772,7 @@
         apiGet('recipes', forceRecipes ? { refresh: '1' } : {})
           .then(recipeResp => {
             if (Array.isArray(recipeResp.recipes) && recipeResp.recipes.length > 0) {
-              state.recipes = recipeResp.recipes;
+              state.recipes = applyRecipeExtensions(recipeResp.recipes);
               state.lastRecipesSyncedAt = new Date().toISOString();
               saveCache();
               renderNavCounts();
@@ -894,7 +1060,11 @@
   }
 
   function splitVoiceItems(transcript) {
-    const cleaned = String(transcript || '').replace(/[。．！!？?]/g, '').trim();
+    const cleaned = String(transcript || '')
+      .replace(/```[a-zA-Z]*\s*/g, '')
+      .replace(/```/g, '')
+      .replace(/[。．！!？?]/g, '')
+      .trim();
     if (!cleaned) return [];
 
     // レシートスキル出力（読点・カンマ・改行・中黒区切り）の場合は「と」で分割しない（「さといも」「とまと」等の誤分割防止）
@@ -1213,8 +1383,10 @@
     }
   }
 
-  async function submitRecipeCooked(recipe, usedIds, addToTask = true) {
-    if (usedIds.length === 0) {
+  async function submitRecipeCooked(recipe, usedIds, addToTask = true, extraTaskNames = []) {
+    const cleanExtras = Array.isArray(extraTaskNames) ? extraTaskNames.filter(Boolean) : [];
+    const totalCount = usedIds.length + cleanExtras.length;
+    if (totalCount === 0) {
       closeRecipeSheet();
       showToast(`「${recipe.title}」お疲れさま！在庫変更なし`);
       return;
@@ -1231,12 +1403,15 @@
         if (addToTask) addTaskLocally(item.name, item);
       }
     });
+    if (addToTask) {
+      cleanExtras.forEach(name => addTaskLocally(name, null));
+    }
     saveCache();
     closeRecipeSheet();
     renderAll();
     showToast(
       addToTask
-        ? `${usedIds.length}品を「なし」＆「〇〇買う」に追加しました`
+        ? `${totalCount}品を更新＆買い物リストに追加しました`
         : `${usedIds.length}品を「なし」にしました（買い物は追加なし）`
     );
 
@@ -1244,6 +1419,7 @@
     try {
       await apiPost('recipeDone', {
         usedIds,
+        extraTaskNames: cleanExtras,
         recipeTitle: recipe.title,
         addToTask
       });
@@ -1257,33 +1433,54 @@
   }
 
   // ============================================================
-  // レシピ照合ロジック
+  // レシピ照合ロジック（食材＋調味料すべてを正確に照合）
   // ============================================================
   function evaluateRecipe(recipe) {
     const rawIngs = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
     const matched = [];
-    const seenIds = new Set();
+    const allItems = [];
+    const seenKeys = new Set();
 
     rawIngs.forEach(ing => {
-      const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
-      const m = matchIngredient(name);
-      if (m && !seenIds.has(m.id)) {
-        seenIds.add(m.id);
-        matched.push(m);
-      }
+      const rawName = (typeof ing === 'string' ? ing : (ing && ing.name) || '').trim();
+      if (!rawName || isIgnoredWaterIngredient(rawName)) return;
+
+      const cleanDisplay = rawName.replace(/^\s*(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)\s*/g, '').trim() || rawName;
+      const m = matchIngredient(rawName);
+      const key = m ? ('id:' + m.id) : ('raw:' + normalizeText(cleanDisplay));
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+
+      if (m) matched.push(m);
+      const isSeasoning = isSeasoningByName(rawName, m);
+      allItems.push({
+        id: m ? m.id : '',
+        name: m ? m.name : cleanDisplay,
+        rawName: cleanDisplay,
+        matchedItem: m || null,
+        inStock: Boolean(m && m.inStock),
+        isSeasoning
+      });
     });
 
-    // 判定（「今すぐ作れる／あと1品」）はメイン食材のみで行い、調味料は不足カウントから除外する
-    const requiredFood = matched.filter(m => !isSeasoningItem(m));
-    const missing = requiredFood.filter(m => !m.inStock);
+    const foodItems = allItems.filter(it => !it.isSeasoning);
+    const seasoningItems = allItems.filter(it => it.isSeasoning);
+    const missingFood = foodItems.filter(it => !it.inStock);
+    const missingSeasonings = seasoningItems.filter(it => !it.inStock);
+    const missing = missingFood.concat(missingSeasonings);
+
     let bucket = 'other';
-    if (requiredFood.length > 0 && missing.length === 0) {
+    if (foodItems.length > 0 && missingFood.length === 0 && missingSeasonings.length === 0) {
       bucket = 'ready';
-    } else if (missing.length === 1) {
+    } else if (foodItems.length > 0 && missingFood.length === 0 && missingSeasonings.length > 0) {
+      bucket = 'ready_noseason';
+    } else if (missingFood.length === 1) {
       bucket = 'almost';
+    } else if (foodItems.length === 0 && seasoningItems.length > 0 && missingSeasonings.length === 0) {
+      bucket = 'ready';
     }
 
-    return { recipe, matched, missing, bucket };
+    return { recipe, matched, allItems, missingFood, missingSeasonings, missing, bucket };
   }
 
   // ============================================================
@@ -1291,6 +1488,7 @@
   // ============================================================
   function renderAll() {
     updateModeBadge();
+    renderAiUsageStatus();
     renderNavCounts();
     renderRecipesTab();
     renderCatalogTab();
@@ -1302,7 +1500,9 @@
     const inStockCount = state.inventory.filter(i => i.inStock).length;
     const activeTaskCount = state.tasks.filter(t => !t.completed).length;
     const catalogCount = state.recipes.length;
-    const readyCount = state.recipes.map(evaluateRecipe).filter(e => e.bucket === 'ready').length;
+    const readyCount = state.recipes
+      .map(evaluateRecipe)
+      .filter(e => e.bucket === 'ready' || e.bucket === 'ready_noseason').length;
 
     const cBadge = document.getElementById('navCatalogCount');
     if (cBadge) {
@@ -1338,9 +1538,21 @@
   }
 
   function createRecipeGridCardElement(entry) {
-    const { recipe, missing, bucket } = entry;
-    const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
-    const tagText = bucket === 'ready' ? '作れる' : bucket === 'almost' ? 'あと1品' : (missing.length > 0 ? `食材不足${missing.length}` : '');
+    const { recipe, missing, missingSeasonings, bucket } = entry;
+    const kind = bucket === 'ready'
+      ? 'ready'
+      : bucket === 'ready_noseason'
+        ? 'ready-noseason'
+        : bucket === 'almost'
+          ? 'almost'
+          : 'other';
+    const tagText = bucket === 'ready'
+      ? '作れる'
+      : bucket === 'ready_noseason'
+        ? '作れる(調味なし)'
+        : bucket === 'almost'
+          ? (missingSeasonings.length > 0 ? 'あと1品(調味なし)' : 'あと1品')
+          : (missing.length > 0 ? `不足${missing.length}品` : '');
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
     const info = resolveRecipePhotoInfo(recipe);
     const emoji = escapeHtml(recipe.emoji || '🍳');
@@ -1358,7 +1570,7 @@
       <div class="grid-photo-wrap">
         ${imgHtml}
         ${tagText ? `<span class="grid-badge-overlay ${kind}">${tagText}</span>` : ''}
-        ${recipe.isFavorite ? '<span class="grid-fav-overlay" aria-label="お気に入り">❤️</span>' : ''}
+        <button type="button" class="grid-fav-overlay ${recipe.isFavorite ? 'active' : 'inactive'}" aria-label="お気に入り切替">${recipe.isFavorite ? '❤️' : '🤍'}</button>
       </div>
       <div class="grid-card-body">
         <h4 class="grid-card-title">${escapeHtml(recipe.title)}</h4>
@@ -1368,13 +1580,32 @@
         </div>
       </div>
     `;
+    const favBtn = card.querySelector('.grid-fav-overlay');
+    if (favBtn) {
+      favBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        toggleRecipeFavorite(recipe);
+      });
+    }
     return card;
   }
 
   function createRecipeCardElement(entry, activeTaskNorms) {
-    const { recipe, missing, bucket } = entry;
-    const kind = bucket === 'ready' ? 'ready' : bucket === 'almost' ? 'almost' : 'other';
-    const tagText = bucket === 'ready' ? '今すぐ作れる' : bucket === 'almost' ? 'あと1品' : `食材不足${missing.length}品`;
+    const { recipe, missing, missingFood, missingSeasonings, bucket } = entry;
+    const kind = bucket === 'ready'
+      ? 'ready'
+      : bucket === 'ready_noseason'
+        ? 'ready-noseason'
+        : bucket === 'almost'
+          ? 'almost'
+          : 'other';
+    const tagText = bucket === 'ready'
+      ? '今すぐ作れる'
+      : bucket === 'ready_noseason'
+        ? `作れる（調味料なし${missingSeasonings.length}）`
+        : bucket === 'almost'
+          ? (missingSeasonings.length > 0 ? `あと1品（調味料なし${missingSeasonings.length}）` : 'あと1品')
+          : `不足${missing.length}品`;
     const metaParts = [recipe.category, recipe.cookTime, recipe.servings].filter(Boolean);
     const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
     const fav = recipe.isFavorite ? ' ❤️' : '';
@@ -1400,11 +1631,12 @@
       const badgesWrap = document.createElement('div');
       badgesWrap.className = 'missing-badges';
       missing.forEach(m => {
-        const isAdded = activeTaskNorms.has(m.id) || activeTaskNorms.has(normalizeText(m.name));
+        const isAdded = (m.id && activeTaskNorms.has(m.id)) || activeTaskNorms.has(normalizeText(m.name));
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'missing-badge' + (isAdded ? ' added' : '');
-        btn.textContent = isAdded ? `✓ ${m.name}` : `＋ ${m.name}`;
+        btn.className = 'missing-badge' + (m.isSeasoning ? ' season' : '') + (isAdded ? ' added' : '');
+        const prefix = m.isSeasoning ? '調味:' : '';
+        btn.textContent = isAdded ? `✓ ${prefix}${m.name}` : `＋ ${prefix}${m.name}`;
         btn.title = '1タップで買い物リストに追加';
         btn.addEventListener('click', ev => {
           ev.stopPropagation();
@@ -1461,7 +1693,9 @@
     });
 
     const evaluated = filteredRecipes.map(evaluateRecipe);
-    const ready = evaluated.filter(e => e.bucket === 'ready');
+    const readyFull = evaluated.filter(e => e.bucket === 'ready');
+    const readyNoSeason = evaluated.filter(e => e.bucket === 'ready_noseason');
+    const ready = readyFull.concat(readyNoSeason);
     const almost = evaluated.filter(e => e.bucket === 'almost');
 
     const summaryEl = document.getElementById('recipeSummary');
@@ -1751,25 +1985,29 @@
   // ボトムシート（レシピ詳細・設定・AIアレンジ）
   // ============================================================
   function openRecipeSheet(recipe) {
-    activeRecipeId = recipe.id;
-    const { matched } = evaluateRecipe(recipe);
-    document.getElementById('sheetRecipeTitle').textContent = `${recipe.emoji || '🍳'} ${recipe.title}`;
+    // 常に最新の state.recipes から参照
+    const currentRecipe = state.recipes.find(r => r.id === recipe.id) || recipe;
+    activeRecipeId = currentRecipe.id;
+    const { allItems } = evaluateRecipe(currentRecipe);
+    document.getElementById('sheetRecipeTitle').textContent = `${currentRecipe.emoji || '🍳'} ${currentRecipe.title}`;
 
     const body = document.getElementById('sheetRecipeBody');
     const footer = document.getElementById('sheetRecipeFooter');
 
-    const ingListHtml = (recipe.ingredients || []).map((ing, idx) => {
+    const ingListHtml = (currentRecipe.ingredients || []).map((ing, idx) => {
       const name = typeof ing === 'string' ? ing : (ing && ing.name) || '';
       const amount = typeof ing === 'string' ? '' : (ing && ing.amount) || '';
+      const cleanName = name.replace(/^\s*(?:\[[A-Za-z0-9]\]|【[A-Za-z0-9]】)\s*/g, '').trim() || name;
       const m = matchIngredient(name);
-      const isSeason = m && isSeasoningItem(m);
-      const statusHtml = m
-        ? m.inStock
+      const isWater = isIgnoredWaterIngredient(name);
+      const isSeason = isSeasoningByName(name, m);
+      const statusHtml = isWater
+        ? ''
+        : (m && m.inStock)
           ? `<span class="ing-status in">あり</span>`
           : isSeason
-            ? `<button type="button" class="ing-status season-out" data-add-ing="${escapeHtml(m.name)}" title="調味料（不足カウント対象外）">調味＋</button>`
-            : `<button type="button" class="ing-status out" data-add-ing="${escapeHtml(m.name)}">＋買う</button>`
-        : '';
+            ? `<button type="button" class="ing-status season-out" data-add-ing="${escapeHtml(m ? m.name : cleanName)}">調味＋</button>`
+            : `<button type="button" class="ing-status out" data-add-ing="${escapeHtml(m ? m.name : cleanName)}">＋追加</button>`;
       return `
         <div class="cook-ing-row" data-ing-idx="${idx}">
           <div class="cook-ing-left">
@@ -1784,10 +2022,10 @@
       `;
     }).join('');
 
-    const stepsHtml = (recipe.steps || []).length > 0
+    const stepsHtml = (currentRecipe.steps || []).length > 0
       ? `<h3 class="recipe-section-title">👩‍🍳 作り方（タップで進行チェック）</h3>
          <div class="cook-steps-list">
-           ${recipe.steps.map((s, idx) => `
+           ${currentRecipe.steps.map((s, idx) => `
              <div class="cook-step-card" data-step-idx="${idx}">
                <span class="cook-step-num">${idx + 1}</span>
                <div>${escapeHtml(s)}</div>
@@ -1796,21 +2034,67 @@
          </div>`
       : '';
 
-    const stars = recipe.rating ? '★'.repeat(Math.min(5, Number(recipe.rating))) : '';
-    const fav = recipe.isFavorite ? ' ❤️ お気に入り' : '';
-    const memoHtml = recipe.memo
-      ? `<div class="recipe-memo-box">📝 ${escapeHtml(recipe.memo)}</div>`
+    const currentRating = Math.max(1, Math.min(5, Number(currentRecipe.rating || 5)));
+    const starsButtonsHtml = [1, 2, 3, 4, 5].map(n => `
+      <button type="button" class="rating-star-btn ${n <= currentRating ? 'active' : ''}" data-star="${n}" aria-label="評価${n}">★</button>
+    `).join('');
+    const memoHtml = currentRecipe.memo
+      ? `<div class="recipe-memo-box">📝 ${escapeHtml(currentRecipe.memo)}</div>`
       : '';
 
     body.innerHTML = `
-      ${renderPhotoBoxHtml(recipe, 'recipe-hero')}
-      <div class="recipe-meta" style="margin-bottom:4px">${escapeHtml([recipe.category, recipe.cookTime, recipe.servings].filter(Boolean).join(' ・ '))}${fav}</div>
-      ${stars ? `<div class="recipe-stars" style="font-size:0.92rem;margin-bottom:8px;">${stars}</div>` : ''}
+      ${renderPhotoBoxHtml(currentRecipe, 'recipe-hero')}
+      <div class="recipe-meta" style="margin-bottom:6px">${escapeHtml([currentRecipe.category, currentRecipe.cookTime, currentRecipe.servings].filter(Boolean).join(' ・ '))}</div>
+      <div class="recipe-detail-top-bar">
+        <div class="rating-stars-bar" id="detailRatingBar" title="タップで★評価を変更">
+          ${starsButtonsHtml}
+        </div>
+        <div class="recipe-detail-actions">
+          <button type="button" class="detail-mini-btn ${currentRecipe.isFavorite ? 'fav-active' : ''}" id="detailFavBtn">
+            ${currentRecipe.isFavorite ? '❤️ お気に入り' : '🤍 お気に入り'}
+          </button>
+          <button type="button" class="detail-mini-btn" id="detailEditRecipeBtn">✏️ 編集</button>
+        </div>
+      </div>
       ${memoHtml}
       <h3 class="recipe-section-title" style="margin-top:8px;">🧺 材料（タップで準備チェック）</h3>
       <div class="cook-ing-list">${ingListHtml}</div>
       ${stepsHtml}
     `;
+
+    // ★評価 1タップ更新
+    body.querySelectorAll('.rating-star-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = Number(btn.getAttribute('data-star') || 5);
+        setRecipeRating(currentRecipe, val);
+        body.querySelectorAll('.rating-star-btn').forEach(b => {
+          b.classList.toggle('active', Number(b.getAttribute('data-star')) <= val);
+        });
+      });
+    });
+
+    // ❤️お気に入り切替
+    const detailFavBtn = document.getElementById('detailFavBtn');
+    if (detailFavBtn) {
+      detailFavBtn.addEventListener('click', () => {
+        toggleRecipeFavorite(currentRecipe);
+        const updated = state.recipes.find(r => r.id === currentRecipe.id) || currentRecipe;
+        detailFavBtn.classList.toggle('fav-active', Boolean(updated.isFavorite));
+        detailFavBtn.textContent = updated.isFavorite ? '❤️ お気に入り' : '🤍 お気に入り';
+      });
+    }
+
+    // ✏️レシピ編集を開く
+    const detailEditBtn = document.getElementById('detailEditRecipeBtn');
+    if (detailEditBtn) {
+      detailEditBtn.addEventListener('click', () => {
+        const latest = state.recipes.find(r => r.id === currentRecipe.id) || currentRecipe;
+        closeRecipeSheet();
+        if (typeof window.__openEditRecipeModal === 'function') {
+          window.__openEditRecipeModal(latest);
+        }
+      });
+    }
 
     // 材料行タップで準備チェック／なしボタンは買い物リストへ即追加
     body.querySelectorAll('.cook-ing-row').forEach(row => {
@@ -1848,23 +2132,25 @@
       }
       wrap.hidden = false;
       btn.textContent = '▲ 使い切りチェックを閉じる';
-      const inStockMatched = matched.filter(m => m.inStock);
-      if (inStockMatched.length === 0) {
+
+      // 「あり」の食材を先頭に、レシピ内の全食材・調味料を表示（玉ねぎ・肉類・塩昆布なども確実に選択可能）
+      const sortedCookItems = [...allItems].sort((a, b) => Number(b.inStock) - Number(a.inStock));
+      if (sortedCookItems.length === 0) {
         wrap.innerHTML = `
           <div class="cooked-box">
-            <div style="font-size:0.84rem;font-weight:700;">「あり」の定番食材は該当ありません。</div>
+            <div style="font-size:0.84rem;font-weight:700;">このレシピに材料が登録されていません。</div>
           </div>
         `;
         return;
       }
       wrap.innerHTML = `
         <div class="cooked-box">
-          <div style="font-size:0.82rem;font-weight:800;">使い切った食材にチェック（→「なし」に更新）</div>
+          <div style="font-size:0.82rem;font-weight:800;">使い切った食材・調味料にチェック（→「なし」＆買い物へ）</div>
           <div class="cooked-check-list">
-            ${inStockMatched.map(m => `
+            ${sortedCookItems.map(it => `
               <label class="cooked-check-item">
-                <input type="checkbox" value="${escapeHtml(m.id)}" />
-                <span>${escapeHtml(m.name)}</span>
+                <input type="checkbox" data-ing-id="${escapeHtml(it.id)}" data-ing-name="${escapeHtml(it.name)}" />
+                <span>${escapeHtml(it.name)}${it.inStock ? '' : ' <small style="color:#9a3412;">(未登録/なし)</small>'}</span>
               </label>
             `).join('')}
           </div>
@@ -1876,16 +2162,26 @@
         </div>
       `;
       document.getElementById('submitCookedBtn').addEventListener('click', () => {
-        const usedIds = [...wrap.querySelectorAll('.cooked-check-list input[type="checkbox"]:checked')].map(el => el.value);
+        const checked = [...wrap.querySelectorAll('.cooked-check-list input[type="checkbox"]:checked')];
+        const usedIds = checked.map(el => el.getAttribute('data-ing-id')).filter(Boolean);
+        const extraTaskNames = checked
+          .filter(el => !el.getAttribute('data-ing-id'))
+          .map(el => el.getAttribute('data-ing-name'))
+          .filter(Boolean);
         const addChk = document.getElementById('cookedAddToTaskChk');
         const addToTask = addChk ? addChk.checked : true;
-        submitRecipeCooked(recipe, usedIds, addToTask);
+        submitRecipeCooked(currentRecipe, usedIds, addToTask, extraTaskNames);
       });
     });
 
     setTimeout(hydrateVisiblePhotos, 30);
     document.getElementById('recipeSheetBackdrop').hidden = false;
+    updateBodyScrollLock();
     pushModalHistory('recipe');
+  }
+
+  function updateBodyScrollLock() {
+    document.body.classList.toggle('modal-open', hasOpenModal());
   }
 
   function closeAllModalsInternal() {
@@ -1895,6 +2191,7 @@
     const reg = document.getElementById('registerSheetBackdrop');
     if (reg) reg.hidden = true;
     activeRecipeId = null;
+    updateBodyScrollLock();
   }
 
   function hasOpenModal() {
@@ -1917,6 +2214,7 @@
     if (!el || el.hidden) return;
     el.hidden = true;
     if (backdropId === 'recipeSheetBackdrop') activeRecipeId = null;
+    updateBodyScrollLock();
     if (history.state && history.state.modal) {
       try { history.back(); } catch {}
     }
@@ -1962,15 +2260,10 @@
     if (skillEl) skillEl.value = GEMINI_ARRANGE_SKILL_PROMPT;
     const recSkillEl = document.getElementById('receiptSkillPromptText');
     if (recSkillEl) recSkillEl.value = GEMINI_RECEIPT_SKILL_PROMPT;
-    const usageEl = document.getElementById('aiUsageStatusText');
-    if (usageEl) {
-      const u = state.aiUsage;
-      usageEl.textContent = u
-        ? (u.enabled ? `本日のAI利用: ${u.used} / ${u.limit}回（2人共有・0時リセット）` : '本日のAI利用: GEMINI_API_KEY 未設定')
-        : '本日のAI利用: 同期後に表示（上限30回/日）';
-    }
+    renderAiUsageStatus();
     renderRestockGrid();
     document.getElementById('settingsBackdrop').hidden = false;
+    updateBodyScrollLock();
     pushModalHistory('settings');
   }
 
@@ -2042,13 +2335,17 @@
         resEl.innerHTML = '';
         try {
           const resp = await apiPost('suggestTonight', { hint: hintInput.value.trim() });
-          if (resp.aiUsage) state.aiUsage = resp.aiUsage;
+          if (resp.aiUsage) {
+            state.aiUsage = resp.aiUsage;
+            saveCache();
+            renderAiUsageStatus();
+          }
           const list = (resp.result && resp.result.suggestions) || [];
           if (list.length === 0) {
             resEl.innerHTML = `<div class="empty-state">提案が返りませんでした。もう一度お試しください。</div>`;
           } else {
-            resEl.innerHTML = list.map(s => `
-              <div class="recipe-card" style="cursor:default;margin-bottom:8px;">
+            resEl.innerHTML = list.map((s, idx) => `
+              <div class="recipe-card" style="cursor:default;margin-bottom:10px;">
                 <div class="recipe-card-top">
                   <h4 class="recipe-card-title">✨ ${escapeHtml(s.title)}</h4>
                   <span class="status-tag ready">${escapeHtml(s.cookTime || '15分')}</span>
@@ -2059,9 +2356,41 @@
                 <ol style="margin:6px 0 4px;padding-left:18px;font-size:0.82rem;">
                   ${(s.steps || []).map(st => `<li>${escapeHtml(st)}</li>`).join('')}
                 </ol>
-                ${s.point ? `<div style="font-size:0.78rem;color:#9a3412;">💡 ${escapeHtml(s.point)}</div>` : ''}
+                ${s.point ? `<div style="font-size:0.78rem;color:#9a3412;margin-bottom:8px;">💡 ${escapeHtml(s.point)}</div>` : ''}
+                <button type="button" class="btn-secondary full" data-register-ai-idx="${idx}" style="min-height:36px;font-size:0.82rem;">
+                  ＋ このレシピをレシピ帳に登録
+                </button>
               </div>
             `).join('');
+
+            resEl.querySelectorAll('[data-register-ai-idx]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                const idx = Number(btn.getAttribute('data-register-ai-idx'));
+                const s = list[idx];
+                if (!s) return;
+                closeAiArrangeSheet();
+                if (typeof window.__openRegisterWithPrefill === 'function') {
+                  const memoParts = [];
+                  if (s.basedOnRecipe) memoParts.push('ベース: ' + s.basedOnRecipe);
+                  if (s.substituteTip) memoParts.push('代用: ' + s.substituteTip);
+                  if (s.point) memoParts.push(s.point);
+                  window.__openRegisterWithPrefill({
+                    emoji: '✨',
+                    title: s.title || '',
+                    category: '主菜',
+                    cookTime: s.cookTime || '15分',
+                    servings: '2人分',
+                    rating: 5,
+                    isFavorite: false,
+                    tags: ['AI提案'],
+                    source: 'Gemini AI',
+                    ingredients: (s.usedIngredients || []).map(n => ({ name: n, amount: '適量' })),
+                    steps: s.steps || [],
+                    memo: memoParts.join('\n')
+                  });
+                }
+              });
+            });
           }
         } catch (err) {
           resEl.innerHTML = `<div class="empty-state" style="color:#dc2626;">生成エラー: ${escapeHtml(err.message)}</div>`;
@@ -2094,6 +2423,7 @@
     });
 
     document.getElementById('aiSheetBackdrop').hidden = false;
+    updateBodyScrollLock();
     pushModalHistory('ai');
   }
 
@@ -2383,12 +2713,36 @@
     if (regTabRecipeBtn) regTabRecipeBtn.addEventListener('click', () => switchRegisterTab('recipe'));
     if (regTabFoodBtn) regTabFoodBtn.addEventListener('click', () => switchRegisterTab('food'));
 
+    const resetRegisterFormMode = () => {
+      const editIdEl = document.getElementById('regEditingRecipeId');
+      if (editIdEl) editIdEl.value = '';
+      const titleEl = document.getElementById('registerSheetTitle');
+      if (titleEl) titleEl.textContent = '＋ 登録（レシピ・食材）';
+      const submitEl = document.getElementById('regSubmitBtn');
+      if (submitEl) submitEl.textContent = 'この内容で登録';
+    };
+
     if (openRegisterBtn && regBackdrop) {
       openRegisterBtn.addEventListener('click', () => {
+        resetRegisterFormMode();
+        if (regForm) regForm.reset();
+        registerPhotoDataUrl = '';
+        const wrap = document.getElementById('registerPhotoPreviewWrap');
+        if (wrap) wrap.hidden = true;
         // 冷蔵庫・買い物タブから開いたら「食材登録」、レシピ系タブから開いたら「レシピ登録」を初期表示
         switchRegisterTab((currentTab === 'fridge' || currentTab === 'shopping') ? 'food' : 'recipe');
         regBackdrop.hidden = false;
+        updateBodyScrollLock();
         pushModalHistory('register');
+      });
+    }
+
+    const regCameraReceiptBtn = document.getElementById('regCameraReceiptBtn');
+    if (regCameraReceiptBtn) {
+      regCameraReceiptBtn.addEventListener('click', () => {
+        closeModalWithHistory('registerSheetBackdrop');
+        const fileEl = document.getElementById('receiptFileInput');
+        if (fileEl) fileEl.click();
       });
     }
 
@@ -2611,12 +2965,38 @@
       return { title: cleaned.slice(0, 60), category: '主菜', cookTime: '', ingredients: [], steps: [] };
     }
 
+    window.__openEditRecipeModal = (recipe) => {
+      if (!recipe || !regBackdrop) return;
+      fillRegisterFormFromParsed(recipe);
+      const editIdEl = document.getElementById('regEditingRecipeId');
+      if (editIdEl) editIdEl.value = recipe.id || '';
+      const titleEl = document.getElementById('registerSheetTitle');
+      if (titleEl) titleEl.textContent = '✏️ レシピを編集';
+      const submitEl = document.getElementById('regSubmitBtn');
+      if (submitEl) submitEl.textContent = 'この内容で保存';
+      switchRegisterTab('recipe');
+      regBackdrop.hidden = false;
+      updateBodyScrollLock();
+      pushModalHistory('register');
+    };
+
+    window.__openRegisterWithPrefill = (prefill) => {
+      if (!prefill || !regBackdrop) return;
+      resetRegisterFormMode();
+      fillRegisterFormFromParsed(prefill);
+      switchRegisterTab('recipe');
+      regBackdrop.hidden = false;
+      updateBodyScrollLock();
+      pushModalHistory('register');
+    };
+
     if (regForm) {
       regForm.addEventListener('submit', e => {
         e.preventDefault();
         const title = (document.getElementById('regTitle').value || '').trim();
         if (!title) return;
 
+        const editingId = (document.getElementById('regEditingRecipeId') && document.getElementById('regEditingRecipeId').value || '').trim();
         const ingLines = (document.getElementById('regIngredients').value || '')
           .split(/\r?\n/)
           .map(l => l.replace(/^[-・*]\s*/, '').trim())
@@ -2632,8 +3012,10 @@
           .filter(Boolean);
 
         const tagsRaw = (document.getElementById('regTags').value || '').trim();
-        const newRecipe = {
-          id: 'local-' + Date.now(),
+        const existing = editingId ? state.recipes.find(r => r.id === editingId) : null;
+        const recipeId = editingId || ('local-' + Date.now());
+        const recipeData = {
+          id: recipeId,
           title,
           emoji: (document.getElementById('regEmoji').value || '🍳').trim(),
           category: document.getElementById('regCategory').value || '主菜',
@@ -2646,20 +3028,25 @@
           ingredients: ingLines,
           steps: stepLines,
           memo: (document.getElementById('regMemo').value || '').trim(),
-          photoUrl: registerPhotoDataUrl || '',
-          photoFileId: '',
-          savedAt: new Date().toISOString()
+          photoUrl: registerPhotoDataUrl || (existing ? existing.photoUrl : ''),
+          photoFileId: existing ? (existing.photoFileId || '') : '',
+          savedAt: existing ? (existing.savedAt || new Date().toISOString()) : new Date().toISOString()
         };
 
-        state.recipes.unshift(newRecipe);
-        saveCache();
-        renderAll();
+        const kind = (!editingId || String(recipeId).startsWith('local-')) ? 'custom' : 'override';
+        persistRecipeExtension(
+          recipeId,
+          kind,
+          recipeData,
+          editingId ? `「${recipeData.title}」を更新しました` : `「${recipeData.title}」をレシピ帳に登録しました`
+        );
+
         registerPhotoDataUrl = '';
+        resetRegisterFormMode();
         regForm.reset();
         const wrap = document.getElementById('registerPhotoPreviewWrap');
         if (wrap) wrap.hidden = true;
         closeModalWithHistory('registerSheetBackdrop');
-        showToast(`「${newRecipe.title}」をレシピ帳に登録しました`);
       });
     }
 

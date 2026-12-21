@@ -29,6 +29,7 @@ function doGet(e) {
       const syncResult = shouldSync ? syncCompletedTasksToInventory_() : null;
       const inventory = getInventoryJoined_();
       const tasks = listTasks_(params.includeCompleted === '1');
+      const recipeExtensions = getRecipeExtensions_();
       return jsonResponse_({
         status: 'ok',
         version: APP_VERSION,
@@ -36,7 +37,8 @@ function doGet(e) {
         syncResult: syncResult,
         inventory: inventory,
         inStockCount: inventory.filter(function (i) { return i.inStock; }).length,
-        tasks: tasks
+        tasks: tasks,
+        recipeExtensions: recipeExtensions
       });
     }
 
@@ -197,14 +199,17 @@ function handlePostAction_(body) {
   // 7. 「作った」実行（使い切った食材を「なし」更新＋ToDo追加を同時実行）
   if (action === 'recipeDone') {
     const usedIds = Array.isArray(body.usedIds) ? body.usedIds : [];
+    const extraTaskNames = Array.isArray(body.extraTaskNames) ? body.extraTaskNames : [];
     const updates = usedIds.map(function (id) {
       return { ingredientId: id, status: STOCK_STATUS.OUT_OF_STOCK };
     });
-    const stockRes = bulkSetStockStatus_(updates);
+    const stockRes = updates.length > 0 ? bulkSetStockStatus_(updates) : { updated: [], skipped: [] };
     let taskResults = [];
-    if (body.addToTask !== false && stockRes.updated.length > 0) {
-      const names = stockRes.updated.map(function (u) { return u.name; });
-      taskResults = addMultipleTasksIfNotExists_(names, body.recipeTitle ? 'レシピ「' + body.recipeTitle + '」で消費' : 'レシピ消費で自動追加');
+    if (body.addToTask !== false) {
+      const names = stockRes.updated.map(function (u) { return u.name; }).concat(extraTaskNames.filter(Boolean));
+      if (names.length > 0) {
+        taskResults = addMultipleTasksIfNotExists_(names, body.recipeTitle ? 'レシピ「' + body.recipeTitle + '」で消費' : 'レシピ消費で自動追加');
+      }
     }
     return {
       status: 'ok',
@@ -212,6 +217,16 @@ function handlePostAction_(body) {
       updated: stockRes.updated,
       skipped: stockRes.skipped,
       taskResults: taskResults
+    };
+  }
+
+  // 7b. レシピのお気に入り・★評価・編集・新規登録を共有シートへ保存
+  if (action === 'saveRecipeExtension') {
+    const saved = upsertRecipeExtension_(body.recipeId || '', body.kind || 'override', body.data || {});
+    return {
+      status: 'ok',
+      version: APP_VERSION,
+      result: saved
     };
   }
 

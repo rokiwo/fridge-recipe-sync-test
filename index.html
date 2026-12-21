@@ -15,7 +15,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
   <link rel="manifest" href="./manifest.json?v=5" />
-  <link rel="stylesheet" href="./styles.css?v=25" />
+  <link rel="stylesheet" href="./styles.css?v=26" />
 </head>
 <body>
   <div class="app-shell">
@@ -269,7 +269,7 @@
         <div class="skill-prompt-section">
           <a href="./manual.html" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;margin-bottom:4px;">📖 使い方・取扱説明書を開く ↗</a>
           <p class="field-help" id="aiUsageStatusText" style="text-align:right;margin-top:6px;">本日のAI利用: -- / 30回</p>
-          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v31</strong></p>
+          <p class="field-help" style="text-align:right;margin-top:2px;">アプリバージョン: <strong>v32</strong></p>
         </div>
 
         <div class="skill-prompt-section">
@@ -310,8 +310,11 @@
 
         <!-- パネルA：食材・レシート一括登録 -->
         <div id="regPanelFood" hidden>
+          <button type="button" class="btn-primary full" id="regCameraReceiptBtn" style="margin-bottom:10px;background:#ea580c;font-size:0.9rem;">
+            📷 カメラでレシート撮影（AI自動登録）
+          </button>
           <p class="field-help" style="margin-bottom:10px;">
-            Gemini のレシート出力（<code>豚こま肉、玉ねぎ、卵…</code>）を貼ると、<strong>買い物タスク自動完了＋冷蔵庫「あり」＋未登録は自動でマスタ作成</strong>まで一括で行います。
+            レシート撮影またはGemini出力の貼付で、<strong>買い物タスク自動完了＋冷蔵庫「あり」＋未登録は自動でマスタ作成</strong>まで一括で行います。
           </p>
           <div class="fridge-action-row" style="margin-bottom:10px;">
             <button type="button" class="btn-primary" style="flex:1.2;font-size:0.84rem;" id="regPasteFoodBtn">📋 コピーから一括登録</button>
@@ -340,6 +343,7 @@
           </details>
 
           <form id="registerRecipeForm" class="settings-form">
+            <input type="hidden" id="regEditingRecipeId" value="" />
             <div class="fridge-action-row">
               <label class="field-label" style="width:72px;flex:none;">
                 絵文字
@@ -423,7 +427,7 @@
               <textarea id="regMemo" class="ai-prompt-box" style="min-height:60px;margin:0;" placeholder="家族の反応や次回の調整メモ"></textarea>
             </label>
 
-            <button type="submit" class="btn-primary full">この内容で登録</button>
+            <button type="submit" class="btn-primary full" id="regSubmitBtn">この内容で登録</button>
             <a href="https://rokiwo.github.io/oishikatta-recipe-book/" target="_blank" rel="noopener" class="btn-secondary full" style="display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:0.8rem;">本番「おいしかったレシピ帳」を開く ↗</a>
           </form>
         </div>
@@ -471,7 +475,7 @@
       }
     });
   </script>
-  <script src="./app.js?v=29"></script>
+  <script src="./app.js?v=32"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
